@@ -28,38 +28,6 @@ class _HomePageState extends State<HomePage> {
     MaterialPageRoute<void>(builder: (_) => ChatPage(widget.app, peer, name)),
   );
 
-  Future<void> _rename() async {
-    final input = TextEditingController(text: widget.app.engine.name);
-    final m = MaterialLocalizations.of(context);
-    final name = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: C.panel,
-        title: Text(S.of(context).yourName),
-        content: TextField(
-          controller: input,
-          autofocus: true,
-          maxLength: 20,
-          decoration: const InputDecoration(counterText: ''),
-          onSubmitted: (v) => Navigator.pop(context, v),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(m.cancelButtonLabel),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, input.text),
-            child: Text(m.saveButtonLabel),
-          ),
-        ],
-      ),
-    );
-    if (name != null && name.trim().isNotEmpty) {
-      await widget.app.rename(name.trim());
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
@@ -84,16 +52,16 @@ class _HomePageState extends State<HomePage> {
             ),
             actions: [
               IconButton(
-                tooltip: s.yourName,
-                onPressed: _rename,
-                icon: Avatar(e.id, e.name, size: 38),
+                tooltip: s.photo,
+                onPressed: widget.app.pickFace,
+                icon: Avatar(e.id, e.name, photo: e.myFace, size: 38),
               ),
               const SizedBox(width: 8),
             ],
           ),
           body: Column(
             children: [
-              _Trouble(widget.app),
+              Trouble(widget.app),
               Expanded(
                 child: _tab == 0
                     ? _Chats(e, _open)
@@ -130,8 +98,8 @@ class _HomePageState extends State<HomePage> {
 }
 
 /// Says what is in the way and offers the one button that fixes it.
-class _Trouble extends StatelessWidget {
-  const _Trouble(this.app);
+class Trouble extends StatelessWidget {
+  const Trouble(this.app, {super.key});
   final App app;
 
   @override
@@ -226,9 +194,9 @@ class _Chats extends StatelessWidget {
             vertical: 4,
           ),
           onTap: () => open(p.id, p.name),
-          leading: Avatar(p.id, p.name, online: e.isConnected(p.id)),
+          leading: Avatar(p.id, p.name, photo: e.faceOf(p.id), online: e.isConnected(p.id)),
           title: Text(
-            p.name,
+            e.nameOf(p.id),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
@@ -316,9 +284,9 @@ class _Nearby extends StatelessWidget {
             vertical: 4,
           ),
           onTap: () => open(p.id, p.name),
-          leading: Avatar(p.id, p.name, online: linked),
+          leading: Avatar(p.id, p.name, photo: e.faceOf(p.id), online: linked),
           title: Text(
-            p.name,
+            e.nameOf(p.id),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),

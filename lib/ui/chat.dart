@@ -182,14 +182,15 @@ class _ChatPageState extends State<ChatPage> {
             titleSpacing: 0,
             title: Row(
               children: [
-                Avatar(widget.peer, widget.name, size: 40, online: linked),
+                Avatar(widget.peer, widget.name,
+                    photo: e.faceOf(widget.peer), size: 40, online: linked),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        e.peers[widget.peer]?.name ?? widget.name,
+                        e.nameOf(widget.peer, widget.name),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(

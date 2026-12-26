@@ -65,6 +65,7 @@ class Peer {
     required this.id,
     required this.name,
     this.key = '',
+    this.face = '',
     this.keyConfirmed = false,
     this.unread = 0,
     this.last,
@@ -75,6 +76,9 @@ class Peer {
 
   /// Shared secret from the first meeting; proves it is the same phone later.
   String key;
+
+  /// Fingerprint of the profile photo we hold for them; empty for none.
+  String face;
   bool keyConfirmed;
   int unread;
   Msg? last;
@@ -83,6 +87,7 @@ class Peer {
     'id': id,
     'name': name,
     'key': key,
+    'f': face,
     'ok': keyConfirmed,
     'u': unread,
     'l': last?.toJson(),
@@ -92,6 +97,7 @@ class Peer {
     id: j['id'],
     name: j['name'],
     key: j['key'],
+    face: j['f'] ?? '',
     keyConfirmed: j['ok'],
     unread: j['u'],
     last: j['l'] == null ? null : Msg.fromJson(j['l']),

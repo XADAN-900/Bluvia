@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 abstract final class C {
@@ -82,8 +84,9 @@ class Pic extends StatelessWidget {
 }
 
 class Avatar extends StatelessWidget {
-  const Avatar(this.id, this.name, {super.key, this.size = 52, this.online = false});
+  const Avatar(this.id, this.name, {super.key, this.photo, this.size = 52, this.online = false});
   final String id, name;
+  final String? photo;
   final double size;
   final bool online;
 
@@ -122,6 +125,17 @@ class Avatar extends StatelessWidget {
               ),
             ),
           ),
+          if (photo != null)
+            ClipOval(
+              child: Image.file(
+                File(photo!),
+                width: size,
+                height: size,
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+                errorBuilder: (_, _, _) => const SizedBox.shrink(),
+              ),
+            ),
           if (online)
             PositionedDirectional(
               end: 0,

@@ -102,6 +102,37 @@ void main() {
     app.engine.dispose();
   });
 
+  testWidgets('a taken name is refused, a free one lets you in', (t) async {
+    final app = make(fresh: true);
+    await show(t, app, 'en');
+    app.engine.found('x', '$ada|Ada');
+    await t.enterText(find.byType(TextField), 'ada');
+    await t.pump();
+    await t.tap(find.byType(FilledButton));
+    await t.pump(const Duration(seconds: 7));
+    await t.pump(const Duration(seconds: 1));
+    expect(find.text('This name is already taken.'), findsOneWidget);
+    await shot(t, 'taken');
+    app.engine.dispose();
+  });
+
+  testWidgets('a chosen photo becomes a small square and shows', (t) async {
+    final app = make();
+    await t.runAsync(() async {
+      final png = await App.squareFace(
+          File('assets/icons/photo.png').readAsBytesSync());
+      expect(ByteData.sublistView(png).getUint32(16), 224);
+      expect(ByteData.sublistView(png).getUint32(20), 224);
+      app.engine.setFace(await App.squareFace(
+          File('android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png')
+              .readAsBytesSync()));
+    });
+    expect(File(app.engine.myFace!).lengthSync(), lessThan(400000));
+    await show(t, app, 'en');
+    await shot(t, 'photo');
+    app.engine.dispose();
+  });
+
   testWidgets('chats, nearby, chat and call', (t) async {
     final app = make();
     await show(t, app, 'en');
@@ -149,7 +180,15 @@ void main() {
 
   testWidgets('every language fits on a small phone', (t) async {
     final app = make();
+    final empty = Directory('${dir.path}/new');
+    final fresh = App(Engine(Store(empty), FakeRadio(Air(), 'n')));
     for (final l in S.supported) {
+      t.view.physicalSize = const Size(720, 1280);
+      t.view.devicePixelRatio = 2;
+      await t.pumpWidget(BluviaApp(fresh, key: UniqueKey(), locale: l));
+      await t.pump();
+      expect(find.text(S.forLocale(l).nameFixed), findsOneWidget, reason: '$l');
+      expect(t.takeException(), null, reason: '$l');
       for (final ready in [Ready.on, Ready.needsPermission]) {
         app.ready = ready;
         t.view.physicalSize = const Size(720, 1280);
@@ -161,6 +200,7 @@ void main() {
       }
     }
     t.view.reset();
+    fresh.engine.dispose();
     app.engine.dispose();
   });
 

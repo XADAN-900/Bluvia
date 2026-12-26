@@ -8,12 +8,15 @@ import 'models.dart';
 class Store {
   Store(this.dir) {
     Directory('${dir.path}/chats').createSync(recursive: true);
+    Directory('${dir.path}/faces').createSync(recursive: true);
     Directory('${dir.path}/media').createSync(recursive: true);
   }
 
   final Directory dir;
   File get _state => File('${dir.path}/state.json');
   File _log(String peer) => File('${dir.path}/chats/$peer.log');
+  String facePath(String who, String hash) =>
+      '${dir.path}/faces/${who}_${hash.substring(0, 12)}.png';
   String mediaPath(String name) => '${dir.path}/media/$name';
 
   Map<String, dynamic>? readState() {

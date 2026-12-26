@@ -72,6 +72,8 @@ class S {
   String get accept => _s[27];
   String get decline => _s[28];
   String get cantOpen => _s[29];
+  String get nameFixed => _s[30];
+  String get nameTaken => _s[31];
 }
 
 class _Delegate extends LocalizationsDelegate<S> {

@@ -15,6 +15,9 @@ enum Transfer { running, done, failed }
 abstract class PeerRadio {
   late Engine events;
   Future<void> start(String name);
+
+  /// Looks around without being visible, before there is a name.
+  Future<void> listen();
   Future<void> stop();
   Future<void> connect(String ep);
   Future<void> disconnect(String ep);
@@ -44,6 +47,8 @@ class _Link {
   String? sending; // message id of the file on its way
   int? payload;
   final attempts = <String, int>{};
+  String faceHash = '';
+  List<String?> faceParts = const [];
 }
 
 class _Incoming {
@@ -57,6 +62,7 @@ class Engine {
     final s = store.readState();
     id = s?['id'] ?? newId();
     name = s?['name'] ?? '';
+    face = s?['face'] ?? '';
     for (final p in (s?['peers'] as List? ?? const [])) {
       final peer = Peer.fromJson(p);
       peers[peer.id] = peer;
@@ -68,6 +74,7 @@ class Engine {
   final PeerRadio radio;
   late final String id;
   late String name;
+  late String face;
   late final Timer _timer;
 
   final peers = <String, Peer>{};
@@ -100,7 +107,8 @@ class Engine {
         ..sort((a, b) => b.last!.at.compareTo(a.last!.at));
 
   List<Person> get people =>
-      nearby.values.toList()..sort((a, b) => a.name.compareTo(b.name));
+      nearby.values.toList()
+        ..sort((a, b) => nameOf(a.id).compareTo(nameOf(b.id)));
 
   List<Msg> messages(String peer) =>
       _chats.putIfAbsent(peer, () => store.readChat(peer));
@@ -109,7 +117,8 @@ class Engine {
   bool isConnecting(String peer) =>
       !isConnected(peer) && nearby.containsKey(peer);
 
-  Future<void> start() => radio.start('$id|$name');
+  Future<void> start() =>
+      name.isEmpty ? radio.listen() : radio.start('$id|$name');
 
   Future<void> stop() async {
     nearby.clear();
@@ -120,10 +129,120 @@ class Engine {
     onChange();
   }
 
-  void setName(String value) {
-    name = value;
+  /// A name is chosen once and stays. Says no to one somebody else has.
+  bool claimName(String value) {
+    final n = _cleanName(value);
+    if (name.isNotEmpty || nameTaken(n)) return false;
+    name = n;
     _save();
     onChange();
+    return true;
+  }
+
+  bool nameTaken(String value) {
+    final n = _sameName(value);
+    return nearby.values.any((p) => _sameName(p.name) == n) ||
+        peers.values.any((p) => _sameName(p.name) == n);
+  }
+
+  /// "ALİ", "Ali" and " ali " are one name.
+  static String _sameName(String raw) => raw
+      .replaceAll(RegExp('[İIı]'), 'i')
+      .toLowerCase()
+      .replaceAll(RegExp(r'[\s\u200b-\u200f\u2060\ufeff]+'), '');
+
+  /// Two people can still pick one name while out of range of each other.
+  /// When they meet, a short code tells them apart.
+  String nameOf(String peer, [String fallback = '']) {
+    final known = peers[peer], seen = nearby[peer];
+    final n = known != null && known.keyConfirmed
+        ? known.name
+        : seen?.name ?? known?.name ?? fallback;
+    final same = _sameName(n);
+    final clash = same == _sameName(name) ||
+        nearby.values.any((p) => p.id != peer && _sameName(p.name) == same) ||
+        peers.values.any((p) => p.id != peer && p.last != null &&
+            _sameName(p.name) == same);
+    return clash ? '$n #${peer.substring(0, 4).toUpperCase()}' : n;
+  }
+
+  // ---- profile photos ----
+
+  String? get myFace => face.isEmpty ? null : store.facePath(id, face);
+  String? faceOf(String peer) {
+    final f = peers[peer]?.face ?? '';
+    return f.isEmpty ? null : store.facePath(peer, f);
+  }
+
+  void setFace(Uint8List png) {
+    final old = myFace;
+    final hash = sha256.convert(png).toString();
+    if (hash == face) return;
+    File(store.facePath(id, hash)).writeAsBytesSync(png);
+    face = hash;
+    _save();
+    if (old != null) _discard(old);
+    for (final l in _links.values) {
+      if (l.ready) _json(l, {'t': 'face', 'h': face});
+    }
+    onChange();
+  }
+
+  static void _discard(String path) {
+    final f = File(path);
+    if (f.existsSync()) f.deleteSync();
+  }
+
+  static final _hashShape = RegExp(r'^[0-9a-f]{64}$');
+  static const _facePart = 16000, _faceMax = 40;
+
+  void _sendFace(_Link l) {
+    final f = myFace;
+    if (f == null) return;
+    final data = base64Encode(File(f).readAsBytesSync());
+    final n = (data.length / _facePart).ceil();
+    for (var i = 0; i < n; i++) {
+      _json(l, {
+        't': 'facePart', 'h': face, 'i': i, 'n': n,
+        'd': data.substring(i * _facePart,
+            min(data.length, (i + 1) * _facePart)),
+      });
+    }
+  }
+
+  void _onFace(_Link l, String hash) {
+    if (!_hashShape.hasMatch(hash) || peers[l.peer!]!.face == hash) return;
+    l.faceHash = hash;
+    l.faceParts = const [];
+    _json(l, {'t': 'faceAsk'});
+  }
+
+  void _onFacePart(_Link l, Map<String, dynamic> j) {
+    final i = j['i'] as int, n = j['n'] as int, d = j['d'] as String;
+    if (j['h'] != l.faceHash || n < 1 || n > _faceMax || i < 0 || i >= n ||
+        d.length > _facePart) {
+      return;
+    }
+    if (l.faceParts.length != n) l.faceParts = List.filled(n, null);
+    l.faceParts[i] = d;
+    if (l.faceParts.contains(null)) return;
+    final png = base64Decode(l.faceParts.join());
+    l.faceParts = const [];
+    if (sha256.convert(png).toString() != l.faceHash || !_smallPng(png)) return;
+    final old = faceOf(l.peer!);
+    File(store.facePath(l.peer!, l.faceHash)).writeAsBytesSync(png);
+    peers[l.peer!]!.face = l.faceHash;
+    _save();
+    if (old != null) _discard(old);
+  }
+
+  /// A tiny file can unpack into a gigantic picture; check before showing it.
+  static bool _smallPng(Uint8List b) {
+    if (b.length < 24 || b[0] != 0x89 || b[1] != 0x50 || b[12] != 0x49) {
+      return false;
+    }
+    final d = ByteData.sublistView(b);
+    return d.getUint32(16) <= 512 && d.getUint32(20) <= 512;
   }
 
   void open(String peer, String peerName) {
@@ -367,6 +486,7 @@ class Engine {
   void _save() => store.writeState({
     'id': id,
     'name': name,
+    'face': face,
     'peers': peers.values.toList(),
   });
 
@@ -514,6 +634,12 @@ class Engine {
             _update(peer, m, tick: Tick.read);
           }
         }
+      case 'face':
+        _onFace(l, j['h'] as String);
+      case 'faceAsk':
+        _sendFace(l);
+      case 'facePart':
+        _onFacePart(l, j);
       case 'call':
         _onCall(l, j['a'] as String, j['id'] as String);
     }
@@ -588,13 +714,15 @@ class Engine {
       _save();
       return _drop(l);
     }
+    final said = _peerHello.remove(l.ep)!.$1;
+    if (!p.keyConfirmed) p.name = said; // names never change afterwards
     p.keyConfirmed = true;
-    p.name = _peerHello.remove(l.ep)!.$1;
     _save();
     for (final old in _links.values.toList()) {
       if (old != l && old.peer == p.id) _drop(old);
     }
     l.ready = true;
+    if (face.isNotEmpty) _json(l, {'t': 'face', 'h': face});
     nearby[p.id]?..connectingSince = null..tries = 0;
     for (final m in messages(p.id).toList()) {
       _deliver(l, m);

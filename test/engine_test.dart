@@ -182,6 +182,68 @@ void main() {
     m.e.dispose();
   });
 
+  test('a name is chosen once and nobody nearby can take it again', () async {
+    final c = Phone(air, 'C', '', Directory('${root.path}/c'));
+    await c.e.start();
+    expect(c.e.claimName(' ADA '), false);
+    expect(c.e.claimName('bora'), false);
+    expect(c.e.claimName('Işıl'), true);
+    expect(c.e.claimName('Other'), false);
+    expect(c.e.name, 'Işıl');
+    await c.reboot();
+    expect(c.e.name, 'Işıl');
+    expect(c.e.nameTaken('ışıl'), false);
+    expect(a.e.nameTaken('IŞIL'), true);
+    c.e.dispose();
+  });
+
+  test('two people who picked one name apart are told apart', () async {
+    final far = Phone(Air(), 'C', 'Bora', Directory('${root.path}/c'));
+    a.e.found('C', '${far.e.id}|Bora');
+    final names = a.e.people.map((p) => a.e.nameOf(p.id)).toSet();
+    expect(names.length, 2);
+    expect(names.every((n) => n.startsWith('Bora #')), true);
+    far.e.dispose();
+  });
+
+  test('a known person cannot come back under another name', () async {
+    a.e.open(b.e.id, 'Bora');
+    await settle();
+    a.e.sendText(b.e.id, 'hi');
+    await settle();
+    await b.e.stop();
+    b.e.name = 'Ada';
+    await b.e.start();
+    a.e.open(b.e.id, 'Bora');
+    await settle();
+    expect(a.e.isConnected(b.e.id), true);
+    expect(a.e.nameOf(b.e.id), 'Bora');
+  });
+
+  test('profile photos reach the other phone and follow changes', () async {
+    Uint8List png(int seed, {int side = 224}) {
+      final d = Uint8List.fromList(
+          List.generate(90000, (i) => (i * seed + (i >> 5)) & 255));
+      d.setAll(0, [0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 0, 0, 0, 13, 0x49,
+          0x48, 0x44, 0x52]);
+      ByteData.sublistView(d)..setUint32(16, side)..setUint32(20, side);
+      return d;
+    }
+    final one = png(3), two = png(7);
+    a.e.setFace(one);
+    a.e.open(b.e.id, 'Bora');
+    await settle();
+    expect(File(b.e.faceOf(a.e.id)!).readAsBytesSync(), one);
+    final old = b.e.faceOf(a.e.id)!;
+    a.e.setFace(two);
+    await settle();
+    expect(File(b.e.faceOf(a.e.id)!).readAsBytesSync(), two);
+    expect(File(old).existsSync(), false);
+    a.e.setFace(png(9, side: 60000));
+    await settle();
+    expect(File(b.e.faceOf(a.e.id)!).readAsBytesSync(), two);
+  });
+
   test('garbage from the air is ignored', () async {
     a.e.open(b.e.id, 'Bora');
     await settle();

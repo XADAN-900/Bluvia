@@ -1,5 +1,8 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:nearby_connections/nearby_connections.dart';
 import 'package:path_provider/path_provider.dart';
@@ -42,7 +45,7 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
     engine.onMessage = (p, m) {
       if (_visible && engine.openChat == p.id) return;
       final s = S.current;
-      _bg?.message(p.id, p.name, switch (m.kind) {
+      _bg?.message(p.id, engine.nameOf(p.id), switch (m.kind) {
         Kind.text => m.text,
         Kind.photo => s.photo,
         Kind.video => s.video,
@@ -62,7 +65,7 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _onCall(Call? c) async {
     if (c?.state == CallState.incoming) {
-      await _bg?.ring(c!.peer, engine.peers[c.peer]!.name);
+      await _bg?.ring(c!.peer, engine.nameOf(c.peer));
       return;
     }
     await _bg?.stopRing();
@@ -120,7 +123,7 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
 
   bool _checking = false;
   Future<void> check() async {
-    if (engine.name.isEmpty || _checking) return;
+    if (_checking) return;
     _checking = true;
     ready = await _check();
     _checking = false;
@@ -141,7 +144,11 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
     }
     try {
       await engine.start();
-      await _bg?.keepAlive();
+      if (engine.name.isEmpty) {
+        _listening = Stopwatch()..start();
+      } else {
+        await _bg?.keepAlive();
+      }
       return Ready.on;
     } catch (e) {
       debugPrint('radio: $e');
@@ -154,10 +161,54 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
     _bg?.clear(peer);
   }
 
-  Future<void> rename(String name) async {
-    final first = engine.name.isEmpty;
-    engine.setName(name);
-    if (first) return askPermissions();
+  Stopwatch? _listening;
+
+  /// Listens for the names in use nearby before giving this one away.
+  /// Null means it could not look yet; [ready] says why.
+  Future<bool?> claimName(String name) async {
+    if (ready != Ready.on) await askPermissions();
+    if (ready != Ready.on) return null;
+    const wait = Duration(seconds: 6);
+    final left = wait - (_listening?.elapsed ?? wait);
+    if (left > Duration.zero) await Future<void>.delayed(left);
+    if (!engine.claimName(name)) return false;
     await check();
+    return true;
+  }
+
+  Future<void> pickFace() async {
+    final f = await FilePicker.pickFile(type: FileType.image);
+    if (f?.path == null) return;
+    try {
+      engine.setFace(await squareFace(await File(f!.path!).readAsBytes()));
+    } catch (e) {
+      debugPrint('photo: $e'); // not a picture this phone can read
+    }
+    await FilePicker.clearTemporaryFiles();
+  }
+
+  /// The middle of the picture, small enough to send over Bluetooth.
+  static Future<Uint8List> squareFace(Uint8List data) async {
+    const side = 224.0;
+    final buffer = await ui.ImmutableBuffer.fromUint8List(data);
+    final codec = await ui.instantiateImageCodecWithSize(
+      buffer,
+      getTargetSize: (w, h) => w < h
+          ? ui.TargetImageSize(width: side.toInt())
+          : ui.TargetImageSize(height: side.toInt()),
+    );
+    final image = (await codec.getNextFrame()).image;
+    final rec = ui.PictureRecorder();
+    ui.Canvas(rec).drawImage(
+      image,
+      ui.Offset((side - image.width) / 2, (side - image.height) / 2),
+      ui.Paint(),
+    );
+    final small = await rec.endRecording()
+        .toImage(side.toInt(), side.toInt());
+    final png = await small.toByteData(format: ui.ImageByteFormat.png);
+    image.dispose();
+    small.dispose();
+    return png!.buffer.asUint8List();
   }
 }

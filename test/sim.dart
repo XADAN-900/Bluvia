@@ -28,9 +28,17 @@ class FakeRadio extends PeerRadio {
     name = n;
     if (!air.radios.contains(this)) air.radios.add(this);
     for (final r in air.radios) {
-      if (r == this || r.name == null) continue;
+      if (r == this) continue;
       r.events.found(ep, n);
-      events.found(r.ep, r.name!);
+      if (r.name != null) events.found(r.ep, r.name!);
+    }
+  }
+
+  @override
+  Future<void> listen() async {
+    if (!air.radios.contains(this)) air.radios.add(this);
+    for (final r in air.radios) {
+      if (r != this && r.name != null) events.found(r.ep, r.name!);
     }
   }
 
@@ -109,7 +117,7 @@ class FakeRadio extends PeerRadio {
 class Phone {
   Phone(this.air, this.ep, String name, this.dir) {
     boot();
-    e.setName(name);
+    if (name.isNotEmpty) e.claimName(name);
   }
   final Air air;
   final String ep;

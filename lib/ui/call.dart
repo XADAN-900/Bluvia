@@ -38,7 +38,7 @@ class _CallLayerState extends State<CallLayer> {
   Widget build(BuildContext context) {
     final app = widget.app, e = app.engine, c = e.call, s = S.of(context);
     if (c == null) return const SizedBox.shrink();
-    final name = e.peers[c.peer]!.name;
+    final name = e.nameOf(c.peer);
     final status = switch (c.state) {
       CallState.outgoing => s.calling,
       CallState.incoming => s.incomingCall,
@@ -60,7 +60,7 @@ class _CallLayerState extends State<CallLayer> {
             child: Column(
               children: [
                 const Spacer(),
-                Avatar(c.peer, name, size: 132),
+                Avatar(c.peer, name, photo: e.faceOf(c.peer), size: 132),
                 const SizedBox(height: 28),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 24),

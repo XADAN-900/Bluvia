@@ -28,8 +28,18 @@ class NearbyRadio extends PeerRadio {
       onConnectionResult: _onResult,
       onDisconnected: _onDown,
     );
+    await _discover();
+  }
+
+  @override
+  Future<void> listen() async {
+    await _nearby.stopDiscovery();
+    await _discover();
+  }
+
+  Future<void> _discover() async {
     await _nearby.startDiscovery(
-      name,
+      _name,
       _strategy,
       serviceId: _service,
       onEndpointFound: (ep, name, _) => events.found(ep, name),
