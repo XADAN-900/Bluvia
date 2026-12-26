@@ -16,6 +16,7 @@ enum Transfer { running, done, failed }
 /// The wireless link. The app uses Nearby Connections; tests use a fake one.
 abstract class PeerRadio {
   late Engine events;
+
   /// Makes this phone visible under [name].
   Future<void> start(String name);
 
@@ -30,6 +31,10 @@ abstract class PeerRadio {
   Future<int> sendFile(String ep, String path);
   Future<void> cancel(int payload);
   Future<bool> saveIncoming(String uri, String dest);
+
+  /// Broadcasts [data] as far as the phone can reach, without a connection.
+  /// Null stops it. False means the phone could not start.
+  Future<bool> beacon(Uint8List? data);
 }
 
 class Person {
@@ -66,6 +71,7 @@ class Engine {
     id = s?['id'] ?? newId();
     name = s?['name'] ?? '';
     face = s?['face'] ?? '';
+    sos = s?['sos'] ?? false;
     _off.addAll((s?['off'] as List? ?? const []).cast<String>());
     for (final p in (s?['peers'] as List? ?? const [])) {
       final peer = Peer.fromJson(p);
@@ -87,6 +93,7 @@ class Engine {
     _save();
     onChange();
   }
+
   late final Timer _timer;
 
   final peers = <String, Peer>{};
@@ -115,11 +122,12 @@ class Engine {
   // ---- what the screens use ----
 
   List<Peer> get chats =>
-      peers.values.where((p) => p.last != null).toList()
-        ..sort((a, b) => b.last!.at.compareTo(a.last!.at));
+      peers.values.where((p) => p.listed).toList()
+        ..sort((a, b) => _when(b).compareTo(_when(a)));
+  static DateTime _when(Peer p) => p.last?.at ?? DateTime(0);
 
   List<Person> get people =>
-      nearby.values.toList()
+      nearby.values.where((p) => !isBlocked(p.id)).toList()
         ..sort((a, b) => nameOf(a.id).compareTo(nameOf(b.id)));
 
   List<Msg> messages(String peer) =>
@@ -171,8 +179,8 @@ class Engine {
   /// are taken, and reaching the person whose chat is open.
   Future<void> _syncLook() async {
     final chat = openChat;
-    final want = scanning || name.isEmpty ||
-        (chat != null && !isConnected(chat));
+    final want =
+        scanning || name.isEmpty || (chat != null && !isConnected(chat));
     if (want == _looking) return;
     _looking = want;
     try {
@@ -228,10 +236,12 @@ class Engine {
         ? known.name
         : seen?.name ?? known?.name ?? fallback;
     final same = _sameName(n);
-    final clash = same == _sameName(name) ||
+    final clash =
+        same == _sameName(name) ||
         nearby.values.any((p) => p.id != peer && _sameName(p.name) == same) ||
-        peers.values.any((p) => p.id != peer && p.last != null &&
-            _sameName(p.name) == same);
+        peers.values.any(
+          (p) => p.id != peer && p.listed && _sameName(p.name) == same,
+        );
     return clash ? '$n #${peer.substring(0, 4).toUpperCase()}' : n;
   }
 
@@ -272,9 +282,14 @@ class Engine {
     final n = (data.length / _facePart).ceil();
     for (var i = 0; i < n; i++) {
       _json(l, {
-        't': 'facePart', 'h': face, 'i': i, 'n': n,
-        'd': data.substring(i * _facePart,
-            min(data.length, (i + 1) * _facePart)),
+        't': 'facePart',
+        'h': face,
+        'i': i,
+        'n': n,
+        'd': data.substring(
+          i * _facePart,
+          min(data.length, (i + 1) * _facePart),
+        ),
       });
     }
   }
@@ -288,7 +303,11 @@ class Engine {
 
   void _onFacePart(_Link l, Map<String, dynamic> j) {
     final i = j['i'] as int, n = j['n'] as int, d = j['d'] as String;
-    if (j['h'] != l.faceHash || n < 1 || n > _faceMax || i < 0 || i >= n ||
+    if (j['h'] != l.faceHash ||
+        n < 1 ||
+        n > _faceMax ||
+        i < 0 ||
+        i >= n ||
         d.length > _facePart) {
       return;
     }
@@ -333,15 +352,235 @@ class Engine {
     _timer.cancel();
     _scanTimer?.cancel();
     _ringTimer?.cancel();
+    for (final t in _typing.values) {
+      t.cancel();
+    }
   }
 
-  void sendText(String peer, String text) =>
-      _add(peer, Msg(id: newId(), mine: true, kind: Kind.text,
-          at: DateTime.now(), text: text));
+  void sendText(String peer, String text, {Msg? replyTo}) {
+    _typingSent = DateTime(0);
+    _add(
+      peer,
+      Msg(
+        id: newId(),
+        mine: true,
+        kind: Kind.text,
+        at: DateTime.now(),
+        text: text,
+        quote: replyTo == null ? '' : _snippet(replyTo),
+        quoteMine: replyTo?.mine ?? false,
+      ),
+    );
+  }
 
-  void sendFile(String peer, String path, String fileName, Kind kind) =>
-      _add(peer, Msg(id: newId(), mine: true, kind: kind, at: DateTime.now(),
-          text: fileName, path: path, size: File(path).lengthSync()));
+  /// Files without words are quoted by their kind; the screen names it.
+  static String _snippet(Msg m) => switch (m.kind) {
+    Kind.text || Kind.file => String.fromCharCodes(m.text.runes.take(120)),
+    _ => '\u0001${m.kind.name}',
+  };
+
+  void sendFile(
+    String peer,
+    String path,
+    String fileName,
+    Kind kind, {
+    int seconds = 0,
+  }) => _add(
+    peer,
+    Msg(
+      id: newId(),
+      mine: true,
+      kind: kind,
+      at: DateTime.now(),
+      text: fileName,
+      path: path,
+      size: File(path).lengthSync(),
+      seconds: seconds,
+    ),
+  );
+
+  void forward(Msg m, String peer) {
+    if (m.gone || isBlocked(peer)) return;
+    peers.putIfAbsent(peer, () => Peer(id: peer, name: nameOf(peer)));
+    if (!m.isFile) return sendText(peer, m.text);
+    if (m.path.isEmpty || !File(m.path).existsSync()) return;
+    final own = store.mediaPath('${newId()}_${safeName(m.text)}');
+    File(m.path).copySync(own);
+    sendFile(peer, own, m.text, m.kind, seconds: m.seconds);
+  }
+
+  // ---- tidying up ----
+
+  void _forget(String peer, Iterable<Msg> msgs) {
+    final l = _linkOf(peer);
+    for (final m in msgs) {
+      if (l != null && l.sending == m.id) {
+        if (l.payload != null) radio.cancel(l.payload!);
+        l.sending = l.payload = null;
+      }
+      progress.remove(m.id);
+      if (m.path.isNotEmpty) store.dropMedia(m.path);
+    }
+  }
+
+  /// Empties a chat on this phone; with [remove] it leaves the list too.
+  void clearChat(String peer, {bool remove = false}) {
+    final p = peers[peer];
+    if (p == null) return;
+    _forget(peer, messages(peer));
+    messages(peer).clear();
+    store.dropChat(peer);
+    p
+      ..last = null
+      ..unread = 0
+      ..kept = !remove;
+    _save();
+    onChange();
+  }
+
+  void deleteMessage(String peer, Msg m, {bool forEveryone = false}) {
+    _forget(peer, [m]);
+    if (forEveryone && m.mine && m.kind != Kind.call) {
+      m
+        ..gone = true
+        ..text = ''
+        ..path = ''
+        ..tick = Tick.waiting;
+      _update(peer, m);
+      final l = _linkOf(peer);
+      if (l != null) _deliver(l, m);
+    } else {
+      final all = messages(peer)..remove(m);
+      store.dropMsg(peer, m.id);
+      final p = peers[peer]!;
+      if (p.last?.id == m.id) {
+        p.last = all.lastOrNull;
+        p.kept = true;
+      }
+      _save();
+    }
+    onChange();
+  }
+
+  bool isBlocked(String peer) => peers[peer]?.blocked ?? false;
+
+  void setBlocked(String peer, bool on) {
+    final p = peers[peer];
+    if (p == null) return;
+    p.blocked = on;
+    if (!on) p.kept = true;
+    _save();
+    if (on) {
+      if (call?.peer == peer) endCall();
+      for (final l in _links.values.toList()) {
+        if (l.peer == peer) _drop(l);
+      }
+    } else {
+      _tryConnect(peer, now: true);
+    }
+    _followChat();
+    onChange();
+  }
+
+  void setMuted(String peer, bool on) {
+    peers[peer]?.muted = on;
+    _save();
+    onChange();
+  }
+
+  // ---- typing ----
+
+  DateTime _typingSent = DateTime(0);
+  final _typing = <String, Timer>{};
+  bool isTyping(String peer) => _typing.containsKey(peer);
+
+  void typing(String peer) {
+    final l = _linkOf(peer), now = DateTime.now();
+    if (l == null || now.difference(_typingSent).inSeconds < 3) return;
+    _typingSent = now;
+    _json(l, {'t': 'typing'});
+  }
+
+  void _stopTyping(String peer) => _typing.remove(peer)?.cancel();
+
+  // ---- SOS ----
+
+  /// Wanted by the user; stays wanted if the app or Bluetooth restarts.
+  bool sos = false;
+  final distress = <String, Distress>{};
+  void Function(Distress) onDistress = (_) {};
+  static const _sosMark = [0x42, 0x56, 0x53]; // BVS
+  static const _sosName = 18; // what is left of a classic 31 byte broadcast
+
+  Future<bool> setSos(bool on) async {
+    var ok = true;
+    if (on) {
+      ok = await radio.beacon(sosData());
+    } else {
+      await radio.beacon(null);
+    }
+    sos = on && ok;
+    _save();
+    onChange();
+    return ok;
+  }
+
+  Uint8List sosData() {
+    final short = <int>[];
+    for (final r in name.runes) {
+      final c = utf8.encode(String.fromCharCode(r));
+      if (short.length + c.length > _sosName) break;
+      short.addAll(c);
+    }
+    return Uint8List.fromList([
+      ..._sosMark,
+      for (var i = 0; i < 12; i += 2)
+        int.parse(id.substring(i, i + 2), radix: 16),
+      ...short,
+    ]);
+  }
+
+  void heardSos(Uint8List data, int rssi) {
+    if (data.length < 9 ||
+        data[0] != _sosMark[0] ||
+        data[1] != _sosMark[1] ||
+        data[2] != _sosMark[2]) {
+      return;
+    }
+    final who = [
+      for (final b in data.sublist(3, 9)) b.toRadixString(16).padLeft(2, '0'),
+    ].join();
+    if (id.startsWith(who)) return;
+    final now = DateTime.now(), known = distress[who];
+    if (known != null) {
+      final old = now.difference(known.at);
+      known
+        ..rssi = known.rssi * .7 + rssi * .3
+        ..at = now;
+      if (old.inMilliseconds < 400) return; // the next one updates the screen
+    } else {
+      final d = distress[who] = Distress(
+        who,
+        _cleanName(utf8.decode(data.sublist(9), allowMalformed: true)),
+        rssi.toDouble(),
+        now,
+      );
+      final last = _sosAlerted[who];
+      if (last == null || now.difference(last).inMinutes >= 10) {
+        _sosAlerted[who] = now;
+        onDistress(d);
+      }
+    }
+    onChange();
+  }
+
+  final _sosAlerted = <String, DateTime>{};
+
+  /// The full id behind an SOS, once that person has been found as well.
+  String? personBehind(Distress d) => [
+    ...nearby.keys,
+    ...peers.keys,
+  ].where((p) => p.startsWith(d.idStart)).firstOrNull;
 
   // ---- calls ----
 
@@ -436,8 +675,14 @@ class Engine {
           }
         } else if (c.id != callId) {
           _json(l, {'t': 'call', 'a': 'end', 'id': callId});
-          final m = Msg(id: newId(), mine: false, kind: Kind.call,
-              at: DateTime.now(), tick: Tick.read, missed: true);
+          final m = Msg(
+            id: newId(),
+            mine: false,
+            kind: Kind.call,
+            at: DateTime.now(),
+            tick: Tick.read,
+            missed: true,
+          );
           _add(peer, m);
           _notify(peer, m);
         }
@@ -474,6 +719,9 @@ class Engine {
   }
 
   void _tick() {
+    final before = distress.length, now = DateTime.now();
+    distress.removeWhere((_, d) => now.difference(d.at).inSeconds > 45);
+    if (distress.length != before) onChange();
     for (final pid in _looking ? nearby.keys.toList() : const <String>[]) {
       _tryConnect(pid);
     }
@@ -485,7 +733,8 @@ class Engine {
   void _tryConnect(String pid, {bool now = false}) {
     final p = nearby[pid];
     if (p == null || isConnected(pid) || _links.containsKey(p.ep)) return;
-    if (peers[pid]?.last == null && openChat != pid) return;
+    if (isBlocked(pid)) return;
+    if (!(peers[pid]?.listed ?? false) && openChat != pid) return;
     final since = p.connectingSince;
     if (since != null && DateTime.now().difference(since).inSeconds < 15) {
       return;
@@ -517,8 +766,14 @@ class Engine {
     final l = _links[ep] = _Link(ep);
     // The key state is only known once the other side says who it is, so the
     // introduction goes first and the key check follows.
-    _json(l, {'t': 'hello', 'v': 1, 'id': id, 'name': name, 'n': l.nonce,
-        'h': l.half});
+    _json(l, {
+      't': 'hello',
+      'v': 1,
+      'id': id,
+      'name': name,
+      'n': l.nonce,
+      'h': l.half,
+    });
     Timer(const Duration(seconds: 15), () {
       if (_links[ep] == l && !l.ready) _drop(l);
     });
@@ -528,6 +783,7 @@ class Engine {
     final l = _links.remove(ep);
     connectFailed(ep);
     if (l == null) return;
+    if (l.peer != null) _stopTyping(l.peer!);
     if (l.sending != null) progress.remove(l.sending);
     _incoming.removeWhere((_, f) {
       if (f.ep != ep || f.done) return false;
@@ -563,6 +819,7 @@ class Engine {
     'name': name,
     'face': face,
     'off': _off.toList(),
+    'sos': sos,
     'peers': peers.values.toList(),
   });
 
@@ -589,6 +846,10 @@ class Engine {
 
   void _deliver(_Link l, Msg m) {
     if (!m.mine || m.kind == Kind.call || m.tick.index >= 2) return;
+    if (m.gone) {
+      _json(l, {'t': 'del', 'id': m.id});
+      return;
+    }
     if (m.isFile) {
       _pumpFiles(l);
       return;
@@ -603,14 +864,25 @@ class Engine {
     'k': m.kind.name,
     'x': m.text,
     's': m.size,
+    if (m.seconds > 0) 'd': m.seconds,
+    if (m.quote.isNotEmpty) 'q': m.quote,
+    if (m.quoteMine) 'qm': true,
   };
 
   /// Sends files one after another, leaving room for messages in between.
   Future<void> _pumpFiles(_Link l) async {
     if (l.sending != null || !l.ready) return;
     final peer = l.peer!;
-    final m = messages(peer).where((m) => m.mine && m.isFile &&
-        m.tick.index < 2 && (l.attempts[m.id] ?? 0) < 3).firstOrNull;
+    final m = messages(peer)
+        .where(
+          (m) =>
+              m.mine &&
+              m.isFile &&
+              !m.gone &&
+              m.tick.index < 2 &&
+              (l.attempts[m.id] ?? 0) < 3,
+        )
+        .firstOrNull;
     if (m == null) return;
     l.sending = m.id;
     l.attempts[m.id] = (l.attempts[m.id] ?? 0) + 1;
@@ -636,8 +908,9 @@ class Engine {
       _save();
     }
     final l = _linkOf(peer);
-    final last = messages(peer)
-        .where((m) => !m.mine && m.kind != Kind.call).lastOrNull;
+    final last = messages(
+      peer,
+    ).where((m) => !m.mine && m.kind != Kind.call).lastOrNull;
     if (l != null && last != null) _json(l, {'t': 'read', 'id': last.id});
   }
 
@@ -645,9 +918,12 @@ class Engine {
 
   void _json(_Link l, Map<String, dynamic> j) {
     final body = utf8.encode(jsonEncode(j));
-    radio.send(l.ep, Uint8List(body.length + 1)
-      ..[0] = 0x4a
-      ..setAll(1, body));
+    radio.send(
+      l.ep,
+      Uint8List(body.length + 1)
+        ..[0] = 0x4a
+        ..setAll(1, body),
+    );
   }
 
   void received(String ep, Uint8List data) {
@@ -690,8 +966,9 @@ class Engine {
         progress[f.msgId!] = 0;
         _finishIncoming(l, j['p'] as int);
       case 'ack':
-        final m = messages(peer)
-            .where((m) => m.mine && m.id == j['id']).firstOrNull;
+        final m = messages(
+          peer,
+        ).where((m) => m.mine && m.id == j['id']).firstOrNull;
         if (m == null) return;
         _update(peer, m, tick: Tick.delivered);
         progress.remove(m.id);
@@ -710,6 +987,25 @@ class Engine {
             _update(peer, m, tick: Tick.read);
           }
         }
+      case 'typing':
+        _stopTyping(peer);
+        _typing[peer] = Timer(const Duration(seconds: 5), () {
+          _stopTyping(peer);
+          onChange();
+        });
+      case 'del':
+        final m = messages(
+          peer,
+        ).where((m) => !m.mine && m.id == j['id']).firstOrNull;
+        if (m != null) {
+          _forget(peer, [m]);
+          m
+            ..gone = true
+            ..text = ''
+            ..path = '';
+          _update(peer, m);
+        }
+        _json(l, {'t': 'ack', 'id': j['id'] as String});
       case 'face':
         _onFace(l, j['h'] as String);
       case 'faceAsk':
@@ -727,7 +1023,8 @@ class Engine {
     if (!_idShape.hasMatch(mid)) return;
     final known = messages(peer).where((m) => m.id == mid).firstOrNull;
     if (known != null) {
-      if (!known.mine && (!known.isFile || known.path.isNotEmpty)) {
+      if (!known.mine &&
+          (!known.isFile || known.path.isNotEmpty || known.gone)) {
         _json(l, {'t': 'ack', 'id': mid});
       }
       return;
@@ -741,7 +1038,11 @@ class Engine {
       at: DateTime.now(),
       text: kind == Kind.text ? j['x'] as String : safeName(j['x'] as String),
       size: j['s'] as int,
+      seconds: j['d'] as int? ?? 0,
+      quote: String.fromCharCodes((j['q'] as String? ?? '').runes.take(120)),
+      quoteMine: j.containsKey('q') && j['qm'] != true,
     );
+    _stopTyping(peer);
     _add(peer, m);
     if (!m.isFile) {
       _json(l, {'t': 'ack', 'id': mid});
@@ -755,6 +1056,7 @@ class Engine {
   void _onHello(_Link l, Map<String, dynamic> j) {
     final pid = j['id'] as String;
     if (l.peer != null || !_idShape.hasMatch(pid) || pid == id) return;
+    if (isBlocked(pid)) return _drop(l);
     final n = _cleanName(j['name'] as String);
     l.peer = pid;
     final p = peers.putIfAbsent(pid, () => Peer(id: pid, name: n));
@@ -778,9 +1080,10 @@ class Engine {
     _json(l, {'t': 'proof', 'p': _proof(p.key, nonce, id)});
   }
 
-  static String _proof(String key, String nonce, String who) =>
-      Hmac(sha256, utf8.encode(key)).convert(utf8.encode('$nonce$who'))
-          .toString();
+  static String _proof(String key, String nonce, String who) => Hmac(
+    sha256,
+    utf8.encode(key),
+  ).convert(utf8.encode('$nonce$who')).toString();
 
   void _onProof(_Link l, Map<String, dynamic> j) {
     final p = peers[l.peer!]!;
@@ -799,7 +1102,9 @@ class Engine {
     }
     l.ready = true;
     if (face.isNotEmpty) _json(l, {'t': 'face', 'h': face});
-    nearby[p.id]?..connectingSince = null..tries = 0;
+    nearby[p.id]
+      ?..connectingSince = null
+      ..tries = 0;
     for (final m in messages(p.id).toList()) {
       _deliver(l, m);
     }
@@ -831,8 +1136,8 @@ class Engine {
         l.sending = null;
         if (state == Transfer.done) {
           l.attempts[mid] = 3; // now only the "delivered" reply is missing
-          final m = messages(l.peer!).firstWhere((m) => m.id == mid);
-          _update(l.peer!, m, tick: Tick.sent);
+          final m = messages(l.peer!).where((m) => m.id == mid).firstOrNull;
+          if (m != null) _update(l.peer!, m, tick: Tick.sent);
           _pumpFiles(l);
         }
       }
@@ -858,13 +1163,16 @@ class Engine {
     if (f == null || !f.done || f.uri == null || f.msgId == null) return;
     _incoming.remove(payload);
     final peer = l.peer!;
-    final m = messages(peer)
-        .where((m) => !m.mine && m.id == f.msgId).firstOrNull;
-    if (m == null || m.path.isNotEmpty) return;
+    final m = messages(
+      peer,
+    ).where((m) => !m.mine && m.id == f.msgId).firstOrNull;
+    if (m == null || m.path.isNotEmpty || m.gone) return;
     final dest = store.mediaPath('${m.id}_${m.text}');
     final ok = await radio.saveIncoming(f.uri!, dest);
     progress.remove(m.id);
-    if (ok) {
+    if (ok && (m.gone || !messages(peer).contains(m))) {
+      store.dropMedia(dest); // deleted while it was being copied
+    } else if (ok) {
       m.path = dest;
       _update(peer, m);
       final now = _linkOf(peer);

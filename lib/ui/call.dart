@@ -89,10 +89,14 @@ class _CallLayerState extends State<CallLayer> {
                   children: c.state == CallState.incoming
                       ? [
                           _Round('hangup', s.decline, C.red, e.endCall),
-                          _Round('call', s.accept, const Color(0xFF0E9F92),
-                              () async {
-                            if (await app.askMicrophone()) e.acceptCall();
-                          }),
+                          _Round(
+                            'call',
+                            s.accept,
+                            const Color(0xFF0E9F92),
+                            () async {
+                              if (await app.askMicrophone()) e.acceptCall();
+                            },
+                          ),
                         ]
                       : [
                           _Round(
@@ -110,8 +114,9 @@ class _CallLayerState extends State<CallLayer> {
                             app.audio.speaker ? C.blue : C.raised,
                             c.state == CallState.active
                                 ? () async {
-                                    await app.audio
-                                        .setSpeaker(!app.audio.speaker);
+                                    await app.audio.setSpeaker(
+                                      !app.audio.speaker,
+                                    );
                                     if (mounted) setState(() {});
                                   }
                                 : null,

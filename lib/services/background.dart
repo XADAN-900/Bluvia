@@ -38,8 +38,10 @@ class Background {
 
   /// Channels of earlier versions, whose sound could not be switched off.
   Future<void> dropOldChannels() async {
-    final android = _notes.resolvePlatformSpecificImplementation<
-        AndroidFlutterLocalNotificationsPlugin>();
+    final android = _notes
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
     for (final id in ['messages', 'calls']) {
       await android?.deleteNotificationChannel(channelId: id);
     }
@@ -59,8 +61,12 @@ class Background {
     );
   }
 
-  Future<void> message(String peer, String name, String text,
-      {required bool vibrate}) => _notes.show(
+  Future<void> message(
+    String peer,
+    String name,
+    String text, {
+    required bool vibrate,
+  }) => _notes.show(
     id: peer.hashCode & 0x7ffffff | 0x100,
     title: name,
     body: text,
@@ -79,34 +85,51 @@ class Background {
     ),
   );
 
-  Future<void> clear(String peer) =>
-      _notes.cancel(id: peer.hashCode & 0x7ffffff | 0x100);
-
-  Future<void> ring(String peer, String name,
-      {required bool vibrate}) => _notes.show(
-    id: _callNote,
-    title: name,
-    body: S.current.incomingCall,
-    payload: peer,
+  Future<void> sos(String who, String name) => _notes.show(
+    id: who.hashCode & 0x7ffffff | 0x100,
+    title: 'SOS: $name',
+    body: S.current.needsHelp,
     notificationDetails: NotificationDetails(
       android: AndroidNotificationDetails(
-        vibrate ? 'calls_buzz' : 'calls_still',
-        S.current.incomingCall,
-        playSound: false,
-        enableVibration: vibrate,
-        vibrationPattern: vibrate
-            ? Int64List.fromList([0, 900, 1100])
-            : null,
+        'sos',
+        'SOS',
         importance: Importance.max,
         priority: Priority.max,
-        category: AndroidNotificationCategory.call,
-        ongoing: true,
-        autoCancel: false,
-        color: _blue,
-        additionalFlags: Int32List.fromList([4]), // keep buzzing
+        category: AndroidNotificationCategory.alarm,
+        color: const Color(0xFFFF4D5E),
+        vibrationPattern: Int64List.fromList([0, 600, 200, 600, 200, 600]),
       ),
     ),
   );
+
+  Future<void> clear(String peer) =>
+      _notes.cancel(id: peer.hashCode & 0x7ffffff | 0x100);
+
+  Future<void> ring(String peer, String name, {required bool vibrate}) =>
+      _notes.show(
+        id: _callNote,
+        title: name,
+        body: S.current.incomingCall,
+        payload: peer,
+        notificationDetails: NotificationDetails(
+          android: AndroidNotificationDetails(
+            vibrate ? 'calls_buzz' : 'calls_still',
+            S.current.incomingCall,
+            playSound: false,
+            enableVibration: vibrate,
+            vibrationPattern: vibrate
+                ? Int64List.fromList([0, 900, 1100])
+                : null,
+            importance: Importance.max,
+            priority: Priority.max,
+            category: AndroidNotificationCategory.call,
+            ongoing: true,
+            autoCancel: false,
+            color: _blue,
+            additionalFlags: Int32List.fromList([4]), // keep buzzing
+          ),
+        ),
+      );
 
   Future<void> stopRing() => _notes.cancel(id: _callNote);
 }

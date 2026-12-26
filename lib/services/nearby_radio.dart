@@ -30,7 +30,13 @@ class NearbyRadio extends PeerRadio {
   }
 
   @override
+  Future<bool> beacon(Uint8List? data) => _nearby.sosSend(data);
+
+  @override
   Future<void> look(bool on) async {
+    // Listening for SOS never stops, but only a scan listens without pause.
+    _nearby.onSos = events.heardSos;
+    await _nearby.sosListen(true, hard: on);
     await _nearby.stopDiscovery();
     if (!on) return;
     await _nearby.startDiscovery(
@@ -46,6 +52,7 @@ class NearbyRadio extends PeerRadio {
 
   @override
   Future<void> stop() async {
+    await _nearby.sosListen(false);
     await _nearby.stopAdvertising();
     await _nearby.stopDiscovery();
     await _nearby.stopAllEndpoints();

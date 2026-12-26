@@ -15,18 +15,19 @@ abstract final class C {
 }
 
 ThemeData buildTheme() {
-  final scheme = ColorScheme.fromSeed(
-    seedColor: C.blue,
-    brightness: Brightness.dark,
-  ).copyWith(
-    primary: C.blue,
-    onPrimary: Colors.white,
-    secondary: C.mint,
-    surface: C.ink,
-    onSurface: C.text,
-    onSurfaceVariant: C.soft,
-    error: C.red,
-  );
+  final scheme =
+      ColorScheme.fromSeed(
+        seedColor: C.blue,
+        brightness: Brightness.dark,
+      ).copyWith(
+        primary: C.blue,
+        onPrimary: Colors.white,
+        secondary: C.mint,
+        surface: C.ink,
+        onSurface: C.text,
+        onSurfaceVariant: C.soft,
+        error: C.red,
+      );
   return ThemeData(
     colorScheme: scheme,
     scaffoldBackgroundColor: C.ink,
@@ -84,7 +85,14 @@ class Pic extends StatelessWidget {
 }
 
 class Avatar extends StatelessWidget {
-  const Avatar(this.id, this.name, {super.key, this.photo, this.size = 52, this.online = false});
+  const Avatar(
+    this.id,
+    this.name, {
+    super.key,
+    this.photo,
+    this.size = 52,
+    this.online = false,
+  });
   final String id, name;
   final String? photo;
   final double size;

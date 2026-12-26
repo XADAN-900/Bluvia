@@ -27,9 +27,7 @@ class Sounds {
 
   Future<void> _loop(String name, AndroidUsageType usage) => _next(() async {
     await _call.stop();
-    await _call.setAudioContext(
-      _as(usage, AndroidAudioFocus.gainTransient),
-    );
+    await _call.setAudioContext(_as(usage, AndroidAudioFocus.gainTransient));
     await _call.setReleaseMode(ReleaseMode.loop);
     await _call.play(AssetSource('sounds/$name.ogg'));
   });

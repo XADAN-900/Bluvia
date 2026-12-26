@@ -68,6 +68,7 @@ class _HomePageState extends State<HomePage> {
           body: Column(
             children: [
               Trouble(widget.app),
+              _Sos(widget.app, _open),
               Expanded(
                 child: _tab == 0
                     ? _Chats(e, _open)
@@ -101,6 +102,184 @@ class _HomePageState extends State<HomePage> {
       },
     );
   }
+}
+
+/// Asks first: a false alarm costs others time.
+class _SosButton extends StatelessWidget {
+  const _SosButton(this.app);
+  final App app;
+
+  @override
+  Widget build(BuildContext context) => app.engine.sos
+      ? const SizedBox.shrink()
+      : OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(
+            foregroundColor: C.red,
+            side: const BorderSide(color: C.red, width: 1.5),
+            minimumSize: const Size(0, 50),
+            padding: const EdgeInsets.symmetric(horizontal: 28),
+          ),
+          onPressed: () async {
+            final ok = await confirm(
+              context,
+              title: 'SOS',
+              body: S.of(context).sosHint,
+              action: 'SOS',
+              icon: 'sos',
+            );
+            if (!ok || await app.setSos(true) || !context.mounted) return;
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(SnackBar(content: Text(S.of(context).bluetoothOff)));
+          },
+          icon: const Pic('sos'),
+          label: const Text('SOS'),
+        );
+}
+
+Future<bool> confirm(
+  BuildContext context, {
+  required String title,
+  String? body,
+  required String action,
+  required String icon,
+}) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: C.panel,
+        icon: Pic(icon, size: 40, color: C.red),
+        title: Text(title),
+        content: body == null
+            ? null
+            : Text(body, style: const TextStyle(height: 1.4)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(MaterialLocalizations.of(context).cancelButtonLabel),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: C.red),
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(action),
+          ),
+        ],
+      ),
+    ) ??
+    false;
+
+/// My own running signal, and everyone whose signal arrives here.
+class _Sos extends StatelessWidget {
+  const _Sos(this.app, this.open);
+  final App app;
+  final void Function(String, String) open;
+
+  @override
+  Widget build(BuildContext context) {
+    final e = app.engine, s = S.of(context);
+    final heard = e.distress.values.toList()
+      ..sort((a, b) => b.rssi.compareTo(a.rssi));
+    return Column(
+      children: [
+        if (e.sos)
+          _card(
+            icon: 'sos',
+            title: 'SOS',
+            body: s.sosHint,
+            trailing: TextButton(
+              style: TextButton.styleFrom(foregroundColor: C.text),
+              onPressed: () => app.setSos(false),
+              child: Text(MaterialLocalizations.of(context).cancelButtonLabel),
+            ),
+          ),
+        for (final d in heard.take(3))
+          _card(
+            icon: 'sos',
+            title: 'SOS: ${d.name}',
+            body: s.needsHelp,
+            trailing: Padding(
+              padding: const EdgeInsetsDirectional.only(end: 12),
+              child: _Bars(d.bars),
+            ),
+            onTap: switch (e.personBehind(d)) {
+              final String id => () => open(id, d.name),
+              null => null,
+            },
+          ),
+      ],
+    );
+  }
+
+  Widget _card({
+    required String icon,
+    required String title,
+    required String body,
+    required Widget trailing,
+    VoidCallback? onTap,
+  }) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+    child: Material(
+      color: const Color(0xFF4A1220),
+      borderRadius: BorderRadius.circular(20),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 4, 12),
+          child: Row(
+            children: [
+              Pic(icon, size: 30, color: C.red),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      body,
+                      style: const TextStyle(fontSize: 13, height: 1.3),
+                    ),
+                  ],
+                ),
+              ),
+              trailing,
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Signal strength: more bars, closer by.
+class _Bars extends StatelessWidget {
+  const _Bars(this.level);
+  final int level;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.end,
+    children: [
+      for (var i = 1; i <= 5; i++)
+        Container(
+          width: 6,
+          height: 6.0 + i * 5,
+          margin: const EdgeInsetsDirectional.only(start: 3),
+          decoration: BoxDecoration(
+            color: i <= level ? C.mint : Colors.white24,
+            borderRadius: BorderRadius.circular(3),
+          ),
+        ),
+    ],
+  );
 }
 
 /// Says what is in the way and offers the one button that fixes it.
@@ -218,8 +397,8 @@ class _Chats extends StatelessWidget {
     return ListView.builder(
       itemCount: chats.length,
       itemBuilder: (context, i) {
-        final p = chats[i], m = p.last!;
-        final today = DateUtils.isSameDay(m.at, DateTime.now());
+        final p = chats[i], m = p.last;
+        final today = DateUtils.isSameDay(m?.at, DateTime.now());
         final hot = p.unread > 0;
         return ListTile(
           contentPadding: const EdgeInsets.symmetric(
@@ -227,7 +406,12 @@ class _Chats extends StatelessWidget {
             vertical: 4,
           ),
           onTap: () => open(p.id, p.name),
-          leading: Avatar(p.id, p.name, photo: e.faceOf(p.id), online: e.isConnected(p.id)),
+          leading: Avatar(
+            p.id,
+            p.name,
+            photo: e.faceOf(p.id),
+            online: e.isConnected(p.id),
+          ),
           title: Text(
             e.nameOf(p.id),
             maxLines: 1,
@@ -238,22 +422,30 @@ class _Chats extends StatelessWidget {
             padding: const EdgeInsets.only(top: 3),
             child: Row(
               children: [
-                if (m.mine && m.kind != Kind.call) ...[
-                  TickMark(m.tick),
-                  const SizedBox(width: 4),
-                ],
-                if (m.kind != Kind.text) ...[
-                  Pic(kindIcon(m), size: 16, color: m.missed ? C.red : C.soft),
-                  const SizedBox(width: 5),
-                ],
-                Expanded(
-                  child: Text(
-                    kindText(s, m),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: hot ? C.text : C.soft),
+                if (e.isTyping(p.id))
+                  Text(s.typing, style: const TextStyle(color: C.mint))
+                else if (m != null) ...[
+                  if (m.mine && m.kind != Kind.call && !m.gone) ...[
+                    TickMark(m.tick),
+                    const SizedBox(width: 4),
+                  ],
+                  if (m.kind != Kind.text || m.gone) ...[
+                    Pic(
+                      kindIcon(m),
+                      size: 16,
+                      color: m.missed ? C.red : C.soft,
+                    ),
+                    const SizedBox(width: 5),
+                  ],
+                  Expanded(
+                    child: Text(
+                      kindText(s, m),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: hot ? C.text : C.soft),
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           ),
@@ -262,18 +454,30 @@ class _Chats extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Text(
-                today
+                m == null
+                    ? ''
+                    : today
                     ? clock(context, m.at)
-                    : MaterialLocalizations.of(context)
-                        .formatShortMonthDay(m.at),
+                    : MaterialLocalizations.of(
+                        context,
+                      ).formatShortMonthDay(m.at),
                 style: TextStyle(fontSize: 12, color: hot ? C.mint : C.soft),
               ),
               const SizedBox(height: 6),
-              Badge(
-                isLabelVisible: hot,
-                backgroundColor: C.mint,
-                textColor: C.ink,
-                label: Text('${p.unread}'),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (p.blocked) const Pic('block', size: 16, color: C.soft),
+                  if (p.muted) const Pic('belloff', size: 16, color: C.soft),
+                  if (hot) ...[
+                    const SizedBox(width: 6),
+                    Badge(
+                      backgroundColor: p.muted ? C.soft : C.mint,
+                      textColor: C.ink,
+                      label: Text('${p.unread}'),
+                    ),
+                  ],
+                ],
               ),
             ],
           ),
@@ -293,9 +497,7 @@ class _Nearby extends StatelessWidget {
     final s = S.of(context), e = app.engine, people = e.people;
     final on = e.scanning;
     final button = FilledButton.icon(
-      style: FilledButton.styleFrom(
-        backgroundColor: on ? C.raised : C.blue,
-      ),
+      style: FilledButton.styleFrom(backgroundColor: on ? C.raised : C.blue),
       onPressed: app.toggleScan,
       icon: Pic(on ? 'stop' : 'nearby'),
       label: Text(on ? s.stopScan : s.tapToScan, textAlign: TextAlign.center),
@@ -309,7 +511,9 @@ class _Nearby extends StatelessWidget {
             ? s.noOneFound
             : s.nearby,
         s.searchingHint,
-        action: button,
+        action: Column(
+          children: [button, const SizedBox(height: 12), _SosButton(app)],
+        ),
       );
     }
     return ListView.builder(
@@ -324,6 +528,8 @@ class _Nearby extends StatelessWidget {
                   Radar(size: 150, active: on),
                   const SizedBox(height: 8),
                   button,
+                  const SizedBox(height: 10),
+                  _SosButton(app),
                 ],
               ),
             ),

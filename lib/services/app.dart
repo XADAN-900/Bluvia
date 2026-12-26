@@ -16,6 +16,7 @@ import 'background.dart';
 import 'call_audio.dart';
 import 'nearby_radio.dart';
 import 'sounds.dart';
+import 'voice.dart';
 
 enum Ready { checking, needsPermission, bluetoothOff, locationOff, failed, on }
 
@@ -27,7 +28,9 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
 
   static Future<App> create() async {
     final dir = await getApplicationSupportDirectory();
-    final app = App(Engine(Store(Directory('${dir.path}/bluvia')), NearbyRadio()));
+    final app = App(
+      Engine(Store(Directory('${dir.path}/bluvia')), NearbyRadio()),
+    );
     await app._wire();
     return app;
   }
@@ -36,6 +39,7 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
   Background? _bg; // these two only on a real phone
   Sounds? _sounds;
   late final audio = CallAudio(engine.sendSpeech);
+  late final voice = VoiceMessages(engine.store);
   Ready ready = Ready.checking;
   bool _visible = true;
   bool _talking = false;
@@ -45,7 +49,12 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     engine.onSpeech = audio.play;
     _sounds = Sounds();
+    engine.onDistress = (d) {
+      _sounds?.message();
+      _bg?.sos(d.idStart, d.name);
+    };
     engine.onMessage = (p, m) {
+      if (p.muted) return;
       // During a call the sound would disturb the conversation.
       if (engine.isOn(Option.messageSound) && engine.call == null) {
         _sounds?.message();
@@ -57,6 +66,7 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
         Kind.photo => s.photo,
         Kind.video => s.video,
         Kind.file => m.text,
+        Kind.voice => s.voiceMessage,
         Kind.call => s.missedCall,
       }, vibrate: engine.isOn(Option.vibration));
     };
@@ -72,10 +82,14 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _onCall(Call? c) async {
+    if (c != null) voice.hush();
     if (c?.state == CallState.incoming) {
       if (engine.isOn(Option.ringtone)) _sounds?.ring();
-      await _bg?.ring(c!.peer, engine.nameOf(c.peer),
-          vibrate: engine.isOn(Option.vibration));
+      await _bg?.ring(
+        c!.peer,
+        engine.nameOf(c.peer),
+        vibrate: engine.isOn(Option.vibration),
+      );
       return;
     }
     if (c?.state == CallState.outgoing) {
@@ -110,8 +124,12 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
     ready == Ready.on ? _noticeBluetooth() : check();
   }
 
+  @visibleForTesting
+  bool checkBluetooth = true;
+
   /// Bluetooth can be switched off while the app is running.
   Future<void> _noticeBluetooth() async {
+    if (!checkBluetooth) return;
     if (await Permission.bluetooth.serviceStatus.isEnabled) return;
     await engine.stop();
     ready = Ready.bluetoothOff;
@@ -130,6 +148,16 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
       if (await Permission.bluetooth.serviceStatus.isEnabled) await check();
     }
     _waiting = false;
+  }
+
+  /// False when the phone could not send the signal.
+  Future<bool> setSos(bool on) async {
+    if (!on) return engine.setSos(false);
+    if (ready == Ready.on) await _noticeBluetooth();
+    if (ready == Ready.needsPermission) await askPermissions();
+    if (ready == Ready.bluetoothOff) await turnOnBluetooth();
+    if (ready != Ready.on) return false;
+    return engine.setSos(true);
   }
 
   Future<void> toggleScan() async {
@@ -202,6 +230,7 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
         _listening = Stopwatch()..start();
       } else {
         await _bg?.keepAlive();
+        if (engine.sos) await engine.setSos(true);
       }
       return Ready.on;
     } catch (e) {
@@ -268,8 +297,7 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
       ui.Offset((side - image.width) / 2, (side - image.height) / 2),
       ui.Paint(),
     );
-    final small = await rec.endRecording()
-        .toImage(side.toInt(), side.toInt());
+    final small = await rec.endRecording().toImage(side.toInt(), side.toInt());
     final png = await small.toByteData(format: ui.ImageByteFormat.png);
     image.dispose();
     small.dispose();

@@ -47,6 +47,13 @@ import io.flutter.plugin.common.EventChannel;
  */
 public class NearbyConnectionsPlugin implements MethodCallHandler, FlutterPlugin, ActivityAware {
 	private Activity activity;
+	private final SosBeacon sos = new SosBeacon((data, rssi) -> {
+		Map<String, Object> args = new HashMap<>();
+		args.put("method", "sos.heard");
+		args.put("data", data);
+		args.put("rssi", rssi);
+		emit(args);
+	});
 	private final java.util.concurrent.ExecutorService io = java.util.concurrent.Executors.newSingleThreadExecutor();
 	private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
 	private static final String SERVICE_ID = "com.pkmnapps.nearby_connections";
@@ -84,6 +91,30 @@ public class NearbyConnectionsPlugin implements MethodCallHandler, FlutterPlugin
 					final boolean copied = ok;
 					main.post(() -> result.success(copied));
 				});
+				break;
+			case "sosSend": {
+				byte[] data = call.argument("data");
+				if (data == null) {
+					sos.silence();
+					result.success(true);
+				} else {
+					try {
+						sos.send(activity.getApplicationContext(), data, result::success);
+					} catch (RuntimeException e) {
+						Log.e("nearby_connections", "sos", e);
+						result.success(false);
+					}
+				}
+				break;
+			}
+			case "sosListen":
+				try {
+					sos.listen(activity.getApplicationContext(), Boolean.TRUE.equals(call.argument("on")),
+							Boolean.TRUE.equals(call.argument("hard")));
+				} catch (RuntimeException e) {
+					Log.e("nearby_connections", "sos listen", e);
+				}
+				result.success(null);
 				break;
 			case "enableBluetooth":
 				try {
@@ -469,6 +500,8 @@ public class NearbyConnectionsPlugin implements MethodCallHandler, FlutterPlugin
 
 	@Override
 	public void onDetachedFromEngine(@NonNull FlutterPluginBinding binding) {
+		sos.silence();
+		sos.listen(binding.getApplicationContext(), false, false);
 	}
 
 	@Override

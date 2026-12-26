@@ -19,7 +19,8 @@ void main() {
   late Directory dir;
 
   setUpAll(() async {
-    final fonts = '${Platform.environment['FLUTTER_ROOT']}'
+    final fonts =
+        '${Platform.environment['FLUTTER_ROOT']}'
         '/bin/cache/artifacts/material_fonts';
     final roboto = FontLoader('Roboto');
     for (final w in ['Regular', 'Medium', 'Bold', 'Black']) {
@@ -43,20 +44,42 @@ void main() {
     final store = Store(dir);
     final at = DateTime(2026, 12, 26, 14, 5);
     var n = 0;
-    Msg m(Kind k, bool mine, String x, {int s = 0, Tick t = Tick.read,
-        bool missed = false, int d = 0, String p = '/none'}) => Msg(
-      id: '${n++}'.padLeft(24, 'c'), mine: mine, kind: k, text: x, size: s,
-      tick: t, missed: missed, seconds: d, path: p,
-      at: at.add(Duration(minutes: n)));
+    Msg m(
+      Kind k,
+      bool mine,
+      String x, {
+      int s = 0,
+      Tick t = Tick.read,
+      bool missed = false,
+      int d = 0,
+      String p = '/none',
+    }) => Msg(
+      id: '${n++}'.padLeft(24, 'c'),
+      mine: mine,
+      kind: k,
+      text: x,
+      size: s,
+      tick: t,
+      missed: missed,
+      seconds: d,
+      path: p,
+      at: at.add(Duration(minutes: n)),
+    );
     final chat = [
       m(Kind.text, false, 'Hey! Are you on the train too?'),
       m(Kind.text, true, 'Yes, carriage 4. No signal here at all'),
       m(Kind.text, false, 'Same. Good thing we have Bluvia'),
       m(Kind.photo, false, 'view.jpg', s: 2400000),
+      m(Kind.voice, false, 'voice.m4a', s: 9000, d: 14),
       m(Kind.call, true, '', d: 204),
       m(Kind.video, false, 'holiday.mp4', s: 48000000),
-      m(Kind.file, true, 'tickets and hotel booking.pdf', s: 380000,
-          t: Tick.sent),
+      m(
+        Kind.file,
+        true,
+        'tickets and hotel booking.pdf',
+        s: 380000,
+        t: Tick.sent,
+      ),
       m(Kind.text, true, 'Sending you the tickets now', t: Tick.delivered),
     ];
     if (!fresh) {
@@ -64,11 +87,16 @@ void main() {
         store.saveMsg(ada, x);
       }
       store.writeState({
-        'id': 'dddddddddddddddddddddddd', 'name': 'Deniz',
+        'id': 'dddddddddddddddddddddddd',
+        'name': 'Deniz',
         'peers': [
           Peer(id: ada, name: 'Ada', last: chat.last),
-          Peer(id: emre, name: 'Emre', unread: 2,
-              last: m(Kind.call, false, '', missed: true)),
+          Peer(
+            id: emre,
+            name: 'Emre',
+            unread: 2,
+            last: m(Kind.call, false, '', missed: true),
+          ),
         ].map((p) => p.toJson()).toList(),
       });
     }
@@ -93,7 +121,9 @@ void main() {
   }
 
   Future<void> shot(WidgetTester t, String name) => expectLater(
-    find.byType(MaterialApp), matchesGoldenFile('shots/$name.png'));
+    find.byType(MaterialApp),
+    matchesGoldenFile('shots/$name.png'),
+  );
 
   testWidgets('welcome', (t) async {
     final app = make(fresh: true);
@@ -121,12 +151,17 @@ void main() {
     final app = make();
     await t.runAsync(() async {
       final png = await App.squareFace(
-          File('assets/icons/photo.png').readAsBytesSync());
+        File('assets/icons/photo.png').readAsBytesSync(),
+      );
       expect(ByteData.sublistView(png).getUint32(16), 224);
       expect(ByteData.sublistView(png).getUint32(20), 224);
-      app.engine.setFace(await App.squareFace(
-          File('android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png')
-              .readAsBytesSync()));
+      app.engine.setFace(
+        await App.squareFace(
+          File(
+            'android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png',
+          ).readAsBytesSync(),
+        ),
+      );
       // Load it before the fake clock takes over, or it never finishes.
       final loaded = Completer<void>();
       FileImage(File(app.engine.myFace!))
@@ -145,8 +180,10 @@ void main() {
     late Uint8List png;
     await t.runAsync(() async {
       png = await App.squareFace(
-          File('android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png')
-              .readAsBytesSync());
+        File(
+          'android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png',
+        ).readAsBytesSync(),
+      );
       final loaded = Completer<void>();
       MemoryImage(png)
           .resolve(ImageConfiguration.empty)
@@ -163,6 +200,7 @@ void main() {
         await t.pump(const Duration(milliseconds: 100));
       }
     }
+
     await show(t, app, 'en');
     await t.tap(find.byTooltip('Settings'));
     await settle();
@@ -224,11 +262,46 @@ void main() {
     }
     expect(find.text('Sending you the tickets now'), findsOneWidget);
     await shot(t, 'chat');
+    await t.longPress(find.text('Sending you the tickets now'));
+    for (var i = 0; i < 6; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('Copy'), findsOneWidget);
+    expect(find.text('Delete for everyone'), findsOneWidget);
+    await shot(t, 'options');
+    await t.tap(find.text('Reply'));
+    for (var i = 0; i < 6; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    await shot(t, 'reply');
     await t.enterText(find.byType(TextField), 'See you there');
     await t.pump();
     await t.tap(find.byTooltip('Message').last);
     await t.pump();
     expect(app.engine.messages(ada).last.text, 'See you there');
+    expect(app.engine.messages(ada).last.quote, 'Sending you the tickets now');
+    Future<void> choose(String item) async {
+      await t.tap(find.byType(PopupMenuButton<String>));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      if (item == 'Block') await shot(t, 'menu');
+      await t.tap(find.text(item).last);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+    }
+
+    await choose('Block');
+    await t.tap(find.widgetWithText(TextButton, 'Block'));
+    await t.pump(const Duration(milliseconds: 500));
+    expect(app.engine.isBlocked(ada), true);
+    expect(find.byType(TextField), findsNothing);
+    await t.tap(find.text('Unblock'));
+    await t.pump();
+    expect(app.engine.isBlocked(ada), false);
+    await choose('Clear chat');
+    await t.tap(find.widgetWithText(TextButton, 'Clear chat'));
+    await t.pump(const Duration(milliseconds: 500));
+    expect(app.engine.messages(ada), isEmpty);
     app.engine.call = Call(ada, 'c', CallState.incoming, mine: false);
     app.engine.onChange();
     await t.pump();
@@ -253,11 +326,42 @@ void main() {
     app.engine.dispose();
   });
 
+  testWidgets('SOS asks first, sends, and shows others', (t) async {
+    final app = make();
+    app.checkBluetooth = false;
+    await show(t, app, 'en');
+    await t.tap(find.text('Nearby').last);
+    await t.pump(const Duration(milliseconds: 500));
+    await t.tap(find.widgetWithText(OutlinedButton, 'SOS'));
+    await t.pump(const Duration(milliseconds: 500));
+    expect(app.engine.sos, false);
+    await shot(t, 'sos_ask');
+    await t.tap(find.widgetWithText(TextButton, 'SOS'));
+    await t.pump(const Duration(milliseconds: 500));
+    await t.pump(const Duration(milliseconds: 500));
+    expect(app.engine.sos, true);
+    final other = Engine(
+      Store(Directory('${dir.path}/o')),
+      FakeRadio(Air(), 'o'),
+    )..claimName('Zeynep');
+    app.engine.heardSos(other.sosData(), -70);
+    await t.pump();
+    expect(find.text('SOS: Zeynep'), findsOneWidget);
+    await shot(t, 'sos');
+    await t.tap(find.text('Cancel'));
+    await t.pump();
+    expect(app.engine.sos, false);
+    other.dispose();
+    app.engine.dispose();
+  });
+
   testWidgets('right to left', (t) async {
     final app = make();
     await show(t, app, 'ar');
-    expect(Directionality.of(t.element(find.byType(ListView))),
-        TextDirection.rtl);
+    expect(
+      Directionality.of(t.element(find.byType(ListView))),
+      TextDirection.rtl,
+    );
     app.engine.dispose();
   });
 
@@ -280,7 +384,11 @@ void main() {
       await t.pump();
       expect(find.text(S.forLocale(l).nameFixed), findsOneWidget, reason: '$l');
       expect(t.takeException(), null, reason: '$l');
-      for (final ready in [Ready.on, Ready.needsPermission, Ready.bluetoothOff]) {
+      for (final ready in [
+        Ready.on,
+        Ready.needsPermission,
+        Ready.bluetoothOff,
+      ]) {
         app.ready = ready;
         t.view.physicalSize = const Size(720, 1280);
         t.view.devicePixelRatio = 2;
@@ -290,8 +398,11 @@ void main() {
         expect(t.takeException(), null, reason: '$l');
         await t.tap(find.byType(NavigationDestination).last);
         await t.pump();
-        expect(find.text(S.forLocale(l).tapToScan), findsOneWidget,
-            reason: '$l');
+        expect(
+          find.text(S.forLocale(l).tapToScan),
+          findsOneWidget,
+          reason: '$l',
+        );
         expect(t.takeException(), null, reason: '$l');
       }
     }
@@ -316,6 +427,9 @@ void main() {
     expect(pick([const Locale('zh', 'CN')]), 'zh');
     expect(pick([const Locale('xx'), const Locale('de')]), 'de');
     expect(pick([const Locale('xx')]), 'en');
-    expect(S.forLocale(const Locale('no')).chats, S.forLocale(const Locale('nb')).chats);
+    expect(
+      S.forLocale(const Locale('no')).chats,
+      S.forLocale(const Locale('nb')).chats,
+    );
   });
 }

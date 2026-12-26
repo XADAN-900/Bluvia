@@ -122,8 +122,9 @@ class _WelcomePageState extends State<WelcomePage> {
                                 ),
                               )
                             : Text(
-                                MaterialLocalizations.of(context)
-                                    .continueButtonLabel,
+                                MaterialLocalizations.of(
+                                  context,
+                                ).continueButtonLabel,
                               ),
                       ),
                     ),

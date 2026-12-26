@@ -107,6 +107,14 @@ class FakeRadio extends PeerRadio {
     return id;
   }
 
+  Uint8List? sosData;
+
+  @override
+  Future<bool> beacon(Uint8List? data) async {
+    sosData = data;
+    return true;
+  }
+
   @override
   Future<void> cancel(int payload) async {}
 

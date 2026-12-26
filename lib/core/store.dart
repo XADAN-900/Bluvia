@@ -45,7 +45,12 @@ class Store {
     for (final line in file.readAsLinesSync()) {
       lines++;
       try {
-        final m = Msg.fromJson(jsonDecode(line));
+        final j = jsonDecode(line) as Map<String, dynamic>;
+        if (j['del'] == true) {
+          byId.remove(j['id']);
+          continue;
+        }
+        final m = Msg.fromJson(j);
         byId[m.id] = m;
       } on FormatException {
         continue; // a line cut short when the phone died
@@ -60,8 +65,23 @@ class Store {
     return all;
   }
 
-  void saveMsg(String peer, Msg m) => _log(peer).writeAsStringSync(
-    '${jsonEncode(m)}\n',
+  void dropMsg(String peer, String msg) => _log(peer).writeAsStringSync(
+    '${jsonEncode({'id': msg, 'del': true})}\n',
     mode: FileMode.append,
   );
+
+  void dropChat(String peer) {
+    if (_log(peer).existsSync()) _log(peer).deleteSync();
+  }
+
+  /// Removes a file, but only ever one of our own copies.
+  void dropMedia(String path) {
+    final f = File(path);
+    if (path.startsWith('${dir.path}/media/') && f.existsSync()) {
+      f.deleteSync();
+    }
+  }
+
+  void saveMsg(String peer, Msg m) =>
+      _log(peer).writeAsStringSync('${jsonEncode(m)}\n', mode: FileMode.append);
 }

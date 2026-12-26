@@ -90,6 +90,9 @@ class Nearby {
             _onEndpointLost?.call(endpointId);
 
             break;
+          case "sos.heard":
+            onSos?.call(args['data'], args['rssi']);
+            break;
           case "onPayloadReceived":
             String endpointId = args['endpointId'] ?? '-1';
             int type = args['type'] ?? PayloadType.NONE;
@@ -147,6 +150,17 @@ class Nearby {
   static const MethodChannel _channel = MethodChannel('nearby_connections');
   static const EventChannel _eventChannel =
       EventChannel('nearby_connections/events');
+
+  /// Distress signals picked up, with their strength in dBm.
+  void Function(Uint8List data, int rssi)? onSos;
+
+  /// Sends a distress signal at full power; null stops it.
+  Future<bool> sosSend(Uint8List? data) async =>
+      await _channel.invokeMethod('sosSend', {'data': data}) ?? false;
+
+  /// [hard] listens without pause; otherwise it goes easy on the battery.
+  Future<void> sosListen(bool on, {bool hard = false}) async =>
+      await _channel.invokeMethod('sosListen', {'on': on, 'hard': hard});
 
   /// Android's own question whether to turn Bluetooth on.
   Future<void> enableBluetooth() async =>

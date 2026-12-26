@@ -26,8 +26,10 @@ class S {
   static Locale resolve(List<Locale>? wanted) {
     for (final l in wanted ?? const <Locale>[]) {
       if (l.languageCode == 'zh') {
-        final hant = l.scriptCode == 'Hant' ||
-            (l.scriptCode == null && {'TW', 'HK', 'MO'}.contains(l.countryCode));
+        final hant =
+            l.scriptCode == 'Hant' ||
+            (l.scriptCode == null &&
+                {'TW', 'HK', 'MO'}.contains(l.countryCode));
         return hant
             ? const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant')
             : const Locale('zh');
@@ -82,6 +84,17 @@ class S {
   String get ringtone => _s[37];
   String get vibration => _s[38];
   String get noOneFound => _s[39];
+  String get clearChat => _s[40];
+  String get block => _s[41];
+  String get unblock => _s[42];
+  String get deleteForEveryone => _s[43];
+  String get messageDeleted => _s[44];
+  String get reply => _s[45];
+  String get forward => _s[46];
+  String get voiceMessage => _s[47];
+  String get typing => _s[48];
+  String get sosHint => _s[49];
+  String get needsHelp => _s[50];
 }
 
 class _Delegate extends LocalizationsDelegate<S> {
