@@ -177,14 +177,24 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> pickFace() async {
+    final png = await choosePhoto();
+    if (png != null) engine.setFace(png);
+  }
+
+  /// Lets the user choose a photo and hands it back ready for a profile.
+  Future<Uint8List?> Function() choosePhoto = _fromGallery;
+
+  static Future<Uint8List?> _fromGallery() async {
     final f = await FilePicker.pickFile(type: FileType.image);
-    if (f?.path == null) return;
+    if (f?.path == null) return null;
     try {
-      engine.setFace(await squareFace(await File(f!.path!).readAsBytes()));
+      return await squareFace(await File(f!.path!).readAsBytes());
     } catch (e) {
       debugPrint('photo: $e'); // not a picture this phone can read
+      return null;
+    } finally {
+      await FilePicker.clearTemporaryFiles();
     }
-    await FilePicker.clearTemporaryFiles();
   }
 
   /// The middle of the picture, small enough to send over Bluetooth.

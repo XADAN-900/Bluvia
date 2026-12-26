@@ -5,6 +5,7 @@ import '../core/models.dart';
 import '../l10n/s.dart';
 import '../services/app.dart';
 import 'chat.dart';
+import 'profile.dart';
 import 'theme.dart';
 
 String clock(BuildContext context, DateTime t) =>
@@ -53,7 +54,7 @@ class _HomePageState extends State<HomePage> {
             actions: [
               IconButton(
                 tooltip: s.photo,
-                onPressed: widget.app.pickFace,
+                onPressed: () => showProfile(context, widget.app),
                 icon: Avatar(e.id, e.name, photo: e.myFace, size: 38),
               ),
               const SizedBox(width: 8),

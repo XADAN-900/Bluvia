@@ -140,6 +140,51 @@ void main() {
     app.engine.dispose();
   }, timeout: const Timeout(Duration(seconds: 60)));
 
+  testWidgets('the profile menu previews a photo before saving it', (t) async {
+    final app = make();
+    late Uint8List png;
+    await t.runAsync(() async {
+      png = await App.squareFace(
+          File('android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png')
+              .readAsBytesSync());
+      final loaded = Completer<void>();
+      MemoryImage(png)
+          .resolve(ImageConfiguration.empty)
+          .addListener(ImageStreamListener((_, _) => loaded.complete()));
+      await loaded.future;
+    });
+    var asked = 0;
+    app.choosePhoto = () async {
+      asked++;
+      return png;
+    };
+    Future<void> settle() async {
+      for (var i = 0; i < 6; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+    }
+    await show(t, app, 'en');
+    await t.tap(find.byTooltip('Photo'));
+    await settle();
+    expect(asked, 0);
+    expect(find.text('Deniz'), findsOneWidget);
+    await shot(t, 'profile');
+    await t.tap(find.text('Photo'));
+    await settle();
+    expect(app.engine.face, '');
+    await shot(t, 'preview');
+    await t.tap(find.text('Cancel'));
+    await settle();
+    expect(app.engine.face, '');
+    expect(find.text('Save'), findsNothing);
+    await t.tap(find.text('Photo'));
+    await settle();
+    await t.tap(find.text('Save'));
+    await settle();
+    expect(File(app.engine.myFace!).readAsBytesSync(), png);
+    app.engine.dispose();
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
   testWidgets('chats, nearby, chat and call', (t) async {
     final app = make();
     await show(t, app, 'en');
