@@ -29,7 +29,10 @@
     <application
         android:label="Bluvia"
         android:name="${applicationName}"
-        android:allowBackup="false"
+        android:allowBackup="true"
+        android:dataExtractionRules="@xml/backup_none"
+        android:fullBackupContent="@xml/backup_none_old"
+        android:hasFragileUserData="true"
         android:requestLegacyExternalStorage="true"
         android:icon="@mipmap/ic_launcher">
         <activity

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -15,6 +16,7 @@ import '../l10n/s.dart';
 import 'background.dart';
 import 'call_audio.dart';
 import 'far_radio.dart';
+import 'keepsake.dart';
 import 'nearby_radio.dart';
 import 'sounds.dart';
 import 'voice.dart';
@@ -35,8 +37,41 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
         BothRadios(NearbyRadio(), FarRadio(PhoneFarLink())),
       ),
     );
+    await app._comeBack();
     await app._wire();
     return app;
+  }
+
+  final _keepsake = Keepsake();
+  Timer? _keepSoon;
+
+  /// After a new install: the same person as before, if this phone remembers.
+  Future<void> _comeBack() async {
+    if (engine.name.isEmpty) {
+      final old = await _keepsake.load();
+      if (old != null && engine.adopt(old.$1) && old.$2 != null) {
+        engine.setFace(old.$2!);
+      }
+    }
+    engine.onSaved = () {
+      _keepSoon ??= Timer(const Duration(seconds: 2), _keep);
+    };
+    if (engine.name.isNotEmpty) engine.onSaved();
+  }
+
+  Future<void> _keep() async {
+    _keepSoon = null;
+    if (engine.name.isEmpty) return;
+    Uint8List? photo;
+    final mine = engine.myFace;
+    if (mine != null) {
+      try {
+        photo = await squareFace(await File(mine).readAsBytes(), side: 112);
+      } catch (e) {
+        debugPrint('keepsake photo: $e');
+      }
+    }
+    await _keepsake.save(engine.passport(), photo);
   }
 
   final Engine engine;
@@ -269,8 +304,10 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// The middle of the picture, small enough to send over Bluetooth.
-  static Future<Uint8List> squareFace(Uint8List data) async {
-    const side = 224.0;
+  static Future<Uint8List> squareFace(
+    Uint8List data, {
+    double side = 224,
+  }) async {
     final buffer = await ui.ImmutableBuffer.fromUint8List(data);
     final codec = await ui.instantiateImageCodecWithSize(
       buffer,

@@ -7,6 +7,7 @@ import 'package:bluvia/core/store.dart';
 import 'package:bluvia/l10n/s.dart';
 import 'package:bluvia/main.dart';
 import 'package:bluvia/services/app.dart';
+import 'package:bluvia/services/keepsake.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -155,6 +156,8 @@ void main() {
       );
       expect(ByteData.sublistView(png).getUint32(16), 224);
       expect(ByteData.sublistView(png).getUint32(20), 224);
+      final small = await App.squareFace(png, side: 112);
+      expect(ByteData.sublistView(small).getUint32(16), 112);
       app.engine.setFace(
         await App.squareFace(
           File(
@@ -334,6 +337,14 @@ void main() {
       TextDirection.rtl,
     );
     app.engine.dispose();
+  });
+
+  test('the keepsake puts its pieces back together', () {
+    for (final n in [1, 3999, 4000, 4001, 35000]) {
+      final d = Uint8List.fromList(List.generate(n, (i) => i * 31 & 255));
+      expect(Keepsake.roundTrip(d), d);
+    }
+    expect(Keepsake.roundTrip(Uint8List(40000)), null);
   });
 
   test('the sounds are in the app', () async {

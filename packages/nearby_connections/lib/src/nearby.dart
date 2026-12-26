@@ -155,6 +155,13 @@ class Nearby {
   static const EventChannel _eventChannel =
       EventChannel('nearby_connections/events');
 
+  /// Small pieces of data that stay on the phone when the app is removed.
+  Future<bool> keepSave(Map<String, Uint8List> pieces) async =>
+      await _channel.invokeMethod('keep.save', pieces) ?? false;
+
+  Future<Map<String, Uint8List>> keepLoad() async =>
+      await _channel.invokeMapMethod<String, Uint8List>('keep.load') ?? {};
+
   /// Events of the long range link: Bluetooth 5 on the Coded PHY.
   void Function(Map<dynamic, dynamic> event)? onLong;
 

@@ -560,6 +560,47 @@ void main() {
     expect(power / noise, greaterThan(30));
   });
 
+  test(
+    'after removing and installing again I am still the same person',
+    () async {
+      a.e.open(b.e.id, 'Bora');
+      await settle();
+      a.e.sendText(b.e.id, 'hi');
+      await settle();
+      final kept = b.e.passport(), id = b.e.id;
+      expect(kept.length, lessThan(4000));
+      await b.e.stop();
+      b.dir.deleteSync(recursive: true);
+      b.boot();
+      expect(b.e.name, '');
+      expect(b.e.adopt(kept), true);
+      expect(b.e.adopt(kept), false);
+      expect(b.e.id, id);
+      expect(b.e.name, 'Bora');
+      expect(b.e.claimName('Else'), false);
+      expect(b.e.chats.single.name, 'Ada');
+      await b.e.start();
+      a.e.open(id, 'Bora');
+      await settle(800);
+      a.e.sendText(id, 'welcome back');
+      await settle();
+      expect(b.e.messages(a.e.id).single.text, 'welcome back');
+      final c = Phone(air, 'C', '', Directory('${root.path}/c'));
+      for (final junk in [
+        '',
+        '{}',
+        '[]',
+        '{"id":"x","name":"y","p":[]}',
+        '{"id":"$id","name":"y","p":[[1]]}',
+      ]) {
+        expect(c.e.adopt(Uint8List.fromList(junk.codeUnits)), false);
+      }
+      expect(c.e.name, '');
+      expect(c.e.id == id, false);
+      c.e.dispose();
+    },
+  );
+
   test('garbage from the air is ignored', () async {
     a.e.open(b.e.id, 'Bora');
     await settle();

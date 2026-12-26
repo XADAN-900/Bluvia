@@ -96,6 +96,12 @@ public class NearbyConnectionsPlugin implements MethodCallHandler, FlutterPlugin
 					main.post(() -> result.success(copied));
 				});
 				break;
+			case "keep.save":
+				Keepsake.save(activity.getApplicationContext(), call.arguments(), result::success);
+				break;
+			case "keep.load":
+				Keepsake.load(activity.getApplicationContext(), result::success);
+				break;
 			case "long.start":
 				result.success(far(() -> longRange.start(activity.getApplicationContext(), call.argument("data"))));
 				break;

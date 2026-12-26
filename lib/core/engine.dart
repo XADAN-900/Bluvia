@@ -85,7 +85,7 @@ class Engine {
 
   final Store store;
   final PeerRadio radio;
-  late final String id;
+  late String id;
   late String name;
   late String face;
   final _off = <String>{}; // everything is on until switched off
@@ -111,6 +111,7 @@ class Engine {
   String? openChat;
 
   void Function() onChange = () {};
+  void Function() onSaved = () {};
   void Function(Peer, Msg) onMessage = (_, _) {};
   void Function(Call?) onCall = (_) {};
   void Function(Uint8List) onSpeech = (_) {};
@@ -226,6 +227,58 @@ class Engine {
     name = n;
     _save();
     onChange();
+    return true;
+  }
+
+  /// Who I am and who knows me, small enough to outlive the app. The keys
+  /// have to come along: without them friends would take me for an impostor.
+  Uint8List passport() {
+    final known = peers.values.where((p) => p.keyConfirmed).toList()
+      ..sort((a, b) => _when(b).compareTo(_when(a)));
+    return utf8.encode(
+      jsonEncode({
+        'id': id,
+        'name': name,
+        'p': [
+          for (final p in known.take(120))
+            [p.id, p.name, p.key, p.listed ? 1 : 0, p.blocked ? 1 : 0],
+        ],
+      }),
+    );
+  }
+
+  /// Becomes that person again; only on a phone where nobody has begun yet.
+  bool adopt(Uint8List passport) {
+    if (name.isNotEmpty || peers.isNotEmpty) return false;
+    try {
+      final j = jsonDecode(utf8.decode(passport)) as Map<String, dynamic>;
+      final who = j['id'] as String, called = _cleanName(j['name'] as String);
+      if (!_idShape.hasMatch(who) || (j['name'] as String).isEmpty) {
+        return false;
+      }
+      final back = [
+        for (final p in j['p'] as List)
+          if (_idShape.hasMatch(p[0] as String))
+            Peer(
+              id: p[0],
+              name: _cleanName(p[1] as String),
+              key: p[2] as String,
+              keyConfirmed: true,
+              kept: p[3] == 1,
+              blocked: p[4] == 1,
+            ),
+      ];
+      id = who;
+      name = called;
+      for (final p in back) {
+        peers[p.id] = p;
+      }
+    } on FormatException {
+      return false;
+    } on TypeError {
+      return false;
+    }
+    _save();
     return true;
   }
 
@@ -767,13 +820,16 @@ class Engine {
     onChange();
   }
 
-  void _save() => store.writeState({
-    'id': id,
-    'name': name,
-    'face': face,
-    'off': _off.toList(),
-    'peers': peers.values.toList(),
-  });
+  void _save() {
+    store.writeState({
+      'id': id,
+      'name': name,
+      'face': face,
+      'off': _off.toList(),
+      'peers': peers.values.toList(),
+    });
+    onSaved();
+  }
 
   void _update(String peer, Msg m, {Tick? tick}) {
     if (tick != null) {
