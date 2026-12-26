@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:bluvia/core/engine.dart';
@@ -126,12 +127,18 @@ void main() {
       app.engine.setFace(await App.squareFace(
           File('android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png')
               .readAsBytesSync()));
+      // Load it before the fake clock takes over, or it never finishes.
+      final loaded = Completer<void>();
+      FileImage(File(app.engine.myFace!))
+          .resolve(ImageConfiguration.empty)
+          .addListener(ImageStreamListener((_, _) => loaded.complete()));
+      await loaded.future;
     });
     expect(File(app.engine.myFace!).lengthSync(), lessThan(400000));
     await show(t, app, 'en');
     await shot(t, 'photo');
     app.engine.dispose();
-  });
+  }, timeout: const Timeout(Duration(seconds: 60)));
 
   testWidgets('chats, nearby, chat and call', (t) async {
     final app = make();
