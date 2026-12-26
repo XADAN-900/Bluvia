@@ -1,8 +1,10 @@
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:nearby_connections/nearby_connections.dart';
 
 import '../core/engine.dart';
+import 'far_radio.dart';
 
 /// Google's Nearby Connections picks the best link both phones have:
 /// Bluetooth Classic, Bluetooth Low Energy, and Wi-Fi for large files.
@@ -30,13 +32,7 @@ class NearbyRadio extends PeerRadio {
   }
 
   @override
-  Future<bool> beacon(Uint8List? data) => _nearby.sosSend(data);
-
-  @override
   Future<void> look(bool on) async {
-    // Listening for SOS never stops, but only a scan listens without pause.
-    _nearby.onSos = events.heardSos;
-    await _nearby.sosListen(true, hard: on);
     await _nearby.stopDiscovery();
     if (!on) return;
     await _nearby.startDiscovery(
@@ -52,7 +48,6 @@ class NearbyRadio extends PeerRadio {
 
   @override
   Future<void> stop() async {
-    await _nearby.sosListen(false);
     await _nearby.stopAdvertising();
     await _nearby.stopDiscovery();
     await _nearby.stopAllEndpoints();
@@ -159,4 +154,17 @@ class NearbyRadio extends PeerRadio {
   @override
   Future<bool> saveIncoming(String uri, String dest) =>
       _nearby.copyFileAndDeleteOriginal(uri, dest);
+}
+
+class PhoneFarLink extends FarLink {
+  @override
+  Future<bool> call(String what, [Map<String, dynamic>? args]) async {
+    Nearby().onLong = onEvent;
+    try {
+      return await Nearby().long(what, args);
+    } catch (e) {
+      debugPrint('long range $what: $e');
+      return false;
+    }
+  }
 }

@@ -47,13 +47,17 @@ import io.flutter.plugin.common.EventChannel;
  */
 public class NearbyConnectionsPlugin implements MethodCallHandler, FlutterPlugin, ActivityAware {
 	private Activity activity;
-	private final SosBeacon sos = new SosBeacon((data, rssi) -> {
-		Map<String, Object> args = new HashMap<>();
-		args.put("method", "sos.heard");
-		args.put("data", data);
-		args.put("rssi", rssi);
-		emit(args);
-	});
+	private final LongRange longRange = new LongRange(NearbyConnectionsPlugin::emit);
+
+	/** The far link is an extra; whatever goes wrong there must not hurt the rest. */
+	private static boolean far(java.util.concurrent.Callable<Boolean> step) {
+		try {
+			return step.call();
+		} catch (Exception e) {
+			Log.w("nearby_connections", "long range", e);
+			return false;
+		}
+	}
 	private final java.util.concurrent.ExecutorService io = java.util.concurrent.Executors.newSingleThreadExecutor();
 	private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
 	private static final String SERVICE_ID = "com.pkmnapps.nearby_connections";
@@ -92,29 +96,23 @@ public class NearbyConnectionsPlugin implements MethodCallHandler, FlutterPlugin
 					main.post(() -> result.success(copied));
 				});
 				break;
-			case "sosSend": {
-				byte[] data = call.argument("data");
-				if (data == null) {
-					sos.silence();
-					result.success(true);
-				} else {
-					try {
-						sos.send(activity.getApplicationContext(), data, result::success);
-					} catch (RuntimeException e) {
-						Log.e("nearby_connections", "sos", e);
-						result.success(false);
-					}
-				}
+			case "long.start":
+				result.success(far(() -> longRange.start(activity.getApplicationContext(), call.argument("data"))));
 				break;
-			}
-			case "sosListen":
-				try {
-					sos.listen(activity.getApplicationContext(), Boolean.TRUE.equals(call.argument("on")),
-							Boolean.TRUE.equals(call.argument("hard")));
-				} catch (RuntimeException e) {
-					Log.e("nearby_connections", "sos listen", e);
-				}
-				result.success(null);
+			case "long.stop":
+				result.success(far(() -> longRange.stop()));
+				break;
+			case "long.look":
+				result.success(far(() -> longRange.look(activity.getApplicationContext(), Boolean.TRUE.equals(call.argument("on")))));
+				break;
+			case "long.connect":
+				result.success(far(() -> longRange.connect(activity.getApplicationContext(), call.argument("ep"))));
+				break;
+			case "long.disconnect":
+				result.success(far(() -> longRange.disconnect(call.argument("ep"))));
+				break;
+			case "long.send":
+				longRange.send(call.argument("ep"), call.argument("bytes"), result::success);
 				break;
 			case "enableBluetooth":
 				try {
@@ -146,7 +144,7 @@ public class NearbyConnectionsPlugin implements MethodCallHandler, FlutterPlugin
 					serviceId = SERVICE_ID;
 
 				AdvertisingOptions advertisingOptions = new AdvertisingOptions.Builder()
-						.setStrategy(getStrategy(strategy)).build();
+						.setStrategy(getStrategy(strategy)).setLowPower(false).build();
 
 				Nearby.getConnectionsClient(activity).startAdvertising(userNickName, serviceId,
 								advertConnectionLifecycleCallback, advertisingOptions)
@@ -172,7 +170,7 @@ public class NearbyConnectionsPlugin implements MethodCallHandler, FlutterPlugin
 				if (serviceId == null || serviceId == "")
 					serviceId = SERVICE_ID;
 
-				DiscoveryOptions discoveryOptions = new DiscoveryOptions.Builder().setStrategy(getStrategy(strategy))
+				DiscoveryOptions discoveryOptions = new DiscoveryOptions.Builder().setStrategy(getStrategy(strategy)).setLowPower(false)
 						.build();
 				Nearby.getConnectionsClient(activity)
 						.startDiscovery(serviceId, endpointDiscoveryCallback, discoveryOptions)
@@ -207,7 +205,8 @@ public class NearbyConnectionsPlugin implements MethodCallHandler, FlutterPlugin
 				assert userNickName != null;
 				assert endpointId != null;
 				Nearby.getConnectionsClient(activity)
-						.requestConnection(userNickName, endpointId, discoverConnectionLifecycleCallback)
+						.requestConnection(userNickName, endpointId, discoverConnectionLifecycleCallback,
+								new com.google.android.gms.nearby.connection.ConnectionOptions.Builder().setLowPower(false).build())
 						.addOnSuccessListener(new OnSuccessListener<Void>() {
 							@Override
 							public void onSuccess(Void aVoid) {
@@ -500,8 +499,7 @@ public class NearbyConnectionsPlugin implements MethodCallHandler, FlutterPlugin
 
 	@Override
 	public void onDetachedFromEngine(@NonNull FlutterPluginBinding binding) {
-		sos.silence();
-		sos.listen(binding.getApplicationContext(), false, false);
+		far(() -> longRange.stop());
 	}
 
 	@Override

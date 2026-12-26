@@ -454,35 +454,110 @@ void main() {
     expect(File(b.e.messages(a.e.id).last.path).lengthSync(), 900);
   });
 
-  test('SOS is heard without a connection, once, and fades', () async {
-    final heard = <Distress>[];
-    b.e.onDistress = heard.add;
-    expect(await a.e.setSos(true), true);
-    final data = a.e.sosData();
-    expect(data.length, lessThan(28));
-    for (final rssi in [-95, -93, -94]) {
-      b.e.heardSos(data, rssi);
-    }
-    a.e.heardSos(data, -40);
-    b.e.heardSos(Uint8List.fromList([1, 2, 3]), -40);
-    expect(heard.single.name, 'Ada');
-    expect(heard.single.bars, 1);
-    expect(b.e.personBehind(heard.single), a.e.id);
-    expect(a.e.distress, isEmpty);
-    await a.reboot();
-    expect(a.e.sos, true);
-    await a.e.setSos(false);
-    expect(a.e.sos, false);
-    final long = Phone(
-      Air(),
-      'L',
-      'ğüşıöçğüşıöçğüşıöçğü',
-      Directory('${root.path}/l'),
+  test(
+    'out of reach of the usual radio, everything still works far away',
+    () async {
+      final far = FarAir(), airA = Air(), airB = Air();
+      final x = Phone(
+        airA,
+        'X',
+        'Xan',
+        Directory('${root.path}/x'),
+        farAir: far,
+      );
+      final y = Phone(
+        airB,
+        'Y',
+        'Yaz',
+        Directory('${root.path}/y'),
+        farAir: far,
+      );
+      await x.e.start();
+      await y.e.start();
+      await x.e.setScanning(true);
+      expect(x.e.people.single.name, 'Yaz');
+      x.e.open(y.e.id, 'Yaz');
+      await settle();
+      expect(x.e.isFar(y.e.id), true);
+      x.e.sendText(y.e.id, 'can you hear me? çğş');
+      final src = File('${root.path}/big.jpg')
+        ..writeAsBytesSync(List.generate(60001, (i) => i * 11 & 255));
+      x.e.sendFile(y.e.id, src.path, 'big.jpg', Kind.photo);
+      x.e.sendText(y.e.id, 'between');
+      await settle(900);
+      final got = y.e.messages(x.e.id);
+      expect(got.where((m) => m.kind == Kind.text).length, 2);
+      final photo = got.firstWhere((m) => m.isFile);
+      expect(File(photo.path).readAsBytesSync(), src.readAsBytesSync());
+      expect(
+        x.e.messages(y.e.id).every((m) => m.tick.index >= Tick.delivered.index),
+        true,
+      );
+      expect(Directory('${root.path}/y/media').listSync().length, 1);
+      x.e.startCall(y.e.id);
+      await settle(60);
+      y.e.acceptCall();
+      await settle(60);
+      x.e.sendSpeech(Uint8List.fromList([9, 8, 7]));
+      await settle(60);
+      expect(y.heard, [9, 8, 7]);
+      y.e.endCall();
+      await settle(60);
+      expect(x.e.call, null);
+      // Back in reach: the faster link takes over without losing anything.
+      final closer = Phone(
+        airA,
+        'Y',
+        '',
+        Directory('${root.path}/y'),
+        farAir: far,
+      );
+      await y.e.stop();
+      await closer.e.start();
+      await settle(900);
+      await x.e.setScanning(true);
+      await settle(900);
+      expect(x.e.isConnected(y.e.id), true);
+      expect(x.e.isFar(y.e.id), false);
+      x.e.sendText(y.e.id, 'closer now');
+      await settle();
+      expect(closer.e.messages(x.e.id).last.text, 'closer now');
+      for (final p in [x, closer]) {
+        await p.e.stop();
+        p.e.dispose();
+      }
+      y.e.dispose();
+    },
+  );
+
+  test('the faster way to someone is preferred while it lasts', () {
+    final who = Engine.newId();
+    a.e.found('far:Z', '$who|Zed');
+    expect(a.e.nearby[who]!.ep, 'far:Z');
+    a.e.found('Z1', '$who|Zed');
+    expect(a.e.nearby[who]!.ep, 'Z1');
+    a.e.found('far:Z2', '$who|Zed');
+    expect(a.e.nearby[who]!.ep, 'Z1');
+    a.e.lost('Z1');
+    expect(a.e.nearby[who]!.ep, 'far:Z2');
+    a.e.lost('far:Z2');
+    expect(a.e.nearby.containsKey(who), false);
+  });
+
+  test('half rate speech for the far link is still speech', () {
+    final pcm = Int16List.fromList(
+      List.generate(640, (i) => (8000 * sin(2 * pi * 300 * i / 16000)).round()),
     );
-    expect(long.e.sosData().length, 27);
-    b.e.heardSos(long.e.sosData(), -60);
-    expect(heard.last.name, 'ğüşıöçğüş');
-    long.e.dispose();
+    final data = Adpcm().encode(halfRate(pcm));
+    expect(data.length, 163);
+    final back = fullRate(Adpcm.decode(data));
+    expect(back.length, 640);
+    double noise = 0, power = 0;
+    for (var i = 60; i < 640; i++) {
+      noise += pow(pcm[i] - back[i], 2);
+      power += pow(pcm[i], 2);
+    }
+    expect(power / noise, greaterThan(30));
   });
 
   test('garbage from the air is ignored', () async {

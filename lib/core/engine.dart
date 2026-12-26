@@ -17,6 +17,10 @@ enum Transfer { running, done, failed }
 abstract class PeerRadio {
   late Engine events;
 
+  /// Endpoints of the long range radio carry this mark.
+  static const farMark = 'far:';
+  static bool isFar(String ep) => ep.startsWith(farMark);
+
   /// Makes this phone visible under [name].
   Future<void> start(String name);
 
@@ -31,16 +35,15 @@ abstract class PeerRadio {
   Future<int> sendFile(String ep, String path);
   Future<void> cancel(int payload);
   Future<bool> saveIncoming(String uri, String dest);
-
-  /// Broadcasts [data] as far as the phone can reach, without a connection.
-  /// Null stops it. False means the phone could not start.
-  Future<bool> beacon(Uint8List? data);
 }
 
 class Person {
   Person(this.id, this.name, this.ep);
   final String id;
   String name, ep;
+
+  /// The same person on the long range radio, when [ep] is the faster one.
+  String? farEp;
   int tries = 0;
   DateTime? connectingSince;
 }
@@ -48,6 +51,7 @@ class Person {
 class _Link {
   _Link(this.ep);
   final String ep;
+  bool get far => PeerRadio.isFar(ep);
   final nonce = Engine.newId(), half = Engine.newId();
   String? peer;
   int keyState = 0; // what I told the other side: 0 none, 1 tentative, 2 sure
@@ -71,7 +75,6 @@ class Engine {
     id = s?['id'] ?? newId();
     name = s?['name'] ?? '';
     face = s?['face'] ?? '';
-    sos = s?['sos'] ?? false;
     _off.addAll((s?['off'] as List? ?? const []).cast<String>());
     for (final p in (s?['peers'] as List? ?? const [])) {
       final peer = Peer.fromJson(p);
@@ -134,6 +137,9 @@ class Engine {
       _chats.putIfAbsent(peer, () => store.readChat(peer));
 
   bool isConnected(String peer) => _linkOf(peer) != null;
+
+  /// On the slow link that reaches furthest.
+  bool isFar(String peer) => _linkOf(peer)?.far ?? false;
   bool isConnecting(String peer) =>
       !isConnected(peer) && nearby.containsKey(peer);
 
@@ -147,6 +153,7 @@ class Engine {
   /// True while the user has the scan running.
   bool scanning = false;
   bool _looking = false;
+  int _ticks = 0;
 
   /// A scan that meets nobody for this long stops by itself.
   Duration scanLimit = const Duration(minutes: 1);
@@ -179,8 +186,14 @@ class Engine {
   /// are taken, and reaching the person whose chat is open.
   Future<void> _syncLook() async {
     final chat = openChat;
+    // On a long range link, look for the faster one now and then; looking all
+    // the time would take air time from the link itself.
     final want =
-        scanning || name.isEmpty || (chat != null && !isConnected(chat));
+        scanning ||
+        name.isEmpty ||
+        (chat != null &&
+            (!isConnected(chat) ||
+                (isFar(chat) && call == null && _ticks % 10 < 3)));
     if (want == _looking) return;
     _looking = want;
     try {
@@ -262,7 +275,7 @@ class Engine {
     _save();
     if (old != null) _discard(old);
     for (final l in _links.values) {
-      if (l.ready) _json(l, {'t': 'face', 'h': face});
+      if (l.ready && !l.far) _json(l, {'t': 'face', 'h': face});
     }
     onChange();
   }
@@ -503,85 +516,6 @@ class Engine {
 
   void _stopTyping(String peer) => _typing.remove(peer)?.cancel();
 
-  // ---- SOS ----
-
-  /// Wanted by the user; stays wanted if the app or Bluetooth restarts.
-  bool sos = false;
-  final distress = <String, Distress>{};
-  void Function(Distress) onDistress = (_) {};
-  static const _sosMark = [0x42, 0x56, 0x53]; // BVS
-  static const _sosName = 18; // what is left of a classic 31 byte broadcast
-
-  Future<bool> setSos(bool on) async {
-    var ok = true;
-    if (on) {
-      ok = await radio.beacon(sosData());
-    } else {
-      await radio.beacon(null);
-    }
-    sos = on && ok;
-    _save();
-    onChange();
-    return ok;
-  }
-
-  Uint8List sosData() {
-    final short = <int>[];
-    for (final r in name.runes) {
-      final c = utf8.encode(String.fromCharCode(r));
-      if (short.length + c.length > _sosName) break;
-      short.addAll(c);
-    }
-    return Uint8List.fromList([
-      ..._sosMark,
-      for (var i = 0; i < 12; i += 2)
-        int.parse(id.substring(i, i + 2), radix: 16),
-      ...short,
-    ]);
-  }
-
-  void heardSos(Uint8List data, int rssi) {
-    if (data.length < 9 ||
-        data[0] != _sosMark[0] ||
-        data[1] != _sosMark[1] ||
-        data[2] != _sosMark[2]) {
-      return;
-    }
-    final who = [
-      for (final b in data.sublist(3, 9)) b.toRadixString(16).padLeft(2, '0'),
-    ].join();
-    if (id.startsWith(who)) return;
-    final now = DateTime.now(), known = distress[who];
-    if (known != null) {
-      final old = now.difference(known.at);
-      known
-        ..rssi = known.rssi * .7 + rssi * .3
-        ..at = now;
-      if (old.inMilliseconds < 400) return; // the next one updates the screen
-    } else {
-      final d = distress[who] = Distress(
-        who,
-        _cleanName(utf8.decode(data.sublist(9), allowMalformed: true)),
-        rssi.toDouble(),
-        now,
-      );
-      final last = _sosAlerted[who];
-      if (last == null || now.difference(last).inMinutes >= 10) {
-        _sosAlerted[who] = now;
-        onDistress(d);
-      }
-    }
-    onChange();
-  }
-
-  final _sosAlerted = <String, DateTime>{};
-
-  /// The full id behind an SOS, once that person has been found as well.
-  String? personBehind(Distress d) => [
-    ...nearby.keys,
-    ...peers.keys,
-  ].where((p) => p.startsWith(d.idStart)).firstOrNull;
-
   // ---- calls ----
 
   bool startCall(String peer) {
@@ -621,6 +555,7 @@ class Engine {
   void _setCall(Call? c) {
     call = c;
     onCall(c);
+    _followChat();
     onChange();
   }
 
@@ -705,23 +640,33 @@ class Engine {
     final pid = advertised.substring(0, cut);
     if (!_idShape.hasMatch(pid) || pid == id) return;
     final n = _cleanName(advertised.substring(cut + 1));
-    final p = nearby.putIfAbsent(pid, () => Person(pid, n, ep))
-      ..ep = ep
-      ..name = n;
+    final p = nearby.putIfAbsent(pid, () => Person(pid, n, ep))..name = n;
+    if (PeerRadio.isFar(ep)) {
+      p.farEp = ep;
+      if (PeerRadio.isFar(p.ep)) p.ep = ep;
+    } else {
+      p.ep = ep;
+    }
     if (_links.values.any((l) => l.ep == ep)) p.connectingSince = null;
     _tryConnect(pid);
     onChange();
   }
 
   void lost(String ep) {
-    nearby.removeWhere((_, p) => p.ep == ep);
+    nearby.removeWhere((_, p) {
+      if (p.farEp == ep) p.farEp = null;
+      if (p.ep != ep) return false;
+      final far = p.farEp;
+      if (far == null) return true;
+      p.ep = far;
+      return false;
+    });
     onChange();
   }
 
   void _tick() {
-    final before = distress.length, now = DateTime.now();
-    distress.removeWhere((_, d) => now.difference(d.at).inSeconds > 45);
-    if (distress.length != before) onChange();
+    _ticks++;
+    _followChat();
     for (final pid in _looking ? nearby.keys.toList() : const <String>[]) {
       _tryConnect(pid);
     }
@@ -732,7 +677,11 @@ class Engine {
 
   void _tryConnect(String pid, {bool now = false}) {
     final p = nearby[pid];
-    if (p == null || isConnected(pid) || _links.containsKey(p.ep)) return;
+    if (p == null) return;
+    final has = _linkOf(pid);
+    if (has != null && (!has.far || PeerRadio.isFar(p.ep) || call != null)) {
+      return;
+    }
     if (isBlocked(pid)) return;
     if (!(peers[pid]?.listed ?? false) && openChat != pid) return;
     final since = p.connectingSince;
@@ -744,13 +693,17 @@ class Engine {
     p.tries++;
     if (p.tries == 1 && openChat == pid) now = true; // the user is waiting
     if (!now && id.compareTo(pid) > 0 && p.tries.isOdd) return;
+    // Where the fast radio keeps failing, the far one may still get through.
+    final far = p.farEp;
+    final ep = has == null && far != null && p.tries % 3 == 0 ? far : p.ep;
+    if (_links.containsKey(ep)) return;
     p.connectingSince = DateTime.now();
-    radio.connect(p.ep).catchError((_) => connectFailed(p.ep));
+    radio.connect(ep).catchError((_) => connectFailed(ep));
   }
 
   void connectFailed(String ep) {
     for (final p in nearby.values) {
-      if (p.ep == ep) p.connectingSince = null;
+      if (p.ep == ep || p.farEp == ep) p.connectingSince = null;
     }
     onChange();
   }
@@ -774,7 +727,7 @@ class Engine {
       'n': l.nonce,
       'h': l.half,
     });
-    Timer(const Duration(seconds: 15), () {
+    Timer(Duration(seconds: l.far ? 40 : 15), () {
       if (_links[ep] == l && !l.ready) _drop(l);
     });
   }
@@ -819,7 +772,6 @@ class Engine {
     'name': name,
     'face': face,
     'off': _off.toList(),
-    'sos': sos,
     'peers': peers.values.toList(),
   });
 
@@ -1101,7 +1053,8 @@ class Engine {
       if (old != l && old.peer == p.id) _drop(old);
     }
     l.ready = true;
-    if (face.isNotEmpty) _json(l, {'t': 'face', 'h': face});
+    // A photo would hold up messages for half a minute on the slow link.
+    if (face.isNotEmpty && !l.far) _json(l, {'t': 'face', 'h': face});
     nearby[p.id]
       ?..connectingSince = null
       ..tries = 0;

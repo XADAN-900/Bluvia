@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:bluvia/core/engine.dart';
 import 'package:bluvia/core/models.dart';
 import 'package:bluvia/core/store.dart';
+import 'package:bluvia/services/far_radio.dart';
 
 /// Two or more phones in one room, without the phones.
 class Air {
@@ -107,14 +108,6 @@ class FakeRadio extends PeerRadio {
     return id;
   }
 
-  Uint8List? sosData;
-
-  @override
-  Future<bool> beacon(Uint8List? data) async {
-    sosData = data;
-    return true;
-  }
-
   @override
   Future<void> cancel(int payload) async {}
 
@@ -125,12 +118,85 @@ class FakeRadio extends PeerRadio {
   }
 }
 
+/// The long range radio of several phones, without the phones.
+class FarAir {
+  final links = <FakeFarLink>[];
+}
+
+class FakeFarLink extends FarLink {
+  FakeFarLink(this.air, this.address);
+  final FarAir air;
+  final String address;
+  Uint8List? shown;
+  bool looking = false;
+  final linked = <String>{};
+  Future<void> _wire = Future.value();
+
+  void _tell(String what, String ep, [Uint8List? data]) =>
+      onEvent({'method': 'long.$what', 'ep': ep, 'data': data});
+
+  FakeFarLink? _at(String ep) =>
+      air.links.where((l) => l.address == ep).firstOrNull;
+
+  @override
+  Future<bool> call(String what, [Map<String, dynamic>? args]) async {
+    final ep = args?['ep'] as String?;
+    if (!air.links.contains(this)) air.links.add(this);
+    switch (what) {
+      case 'start':
+        shown = args!['data'];
+        for (final l in air.links) {
+          if (l != this && l.looking) l._tell('found', address, shown);
+        }
+      case 'look':
+        looking = args!['on'];
+        for (final l in air.links.toList()) {
+          if (looking && l != this && l.shown != null) {
+            _tell('found', l.address, l.shown);
+          }
+        }
+      case 'connect':
+        final o = _at(ep!);
+        if (o == null) return false;
+        linked.add(ep);
+        o.linked.add(address);
+        Timer.run(() {
+          _tell('up', ep);
+          o._tell('up', address);
+        });
+      case 'disconnect':
+        if (linked.remove(ep)) {
+          _at(ep!)?.linked.remove(address);
+          _at(ep)?._tell('down', address);
+        }
+      case 'stop':
+        air.links.remove(this);
+        shown = null;
+        looking = false;
+        for (final l in air.links) {
+          if (l.linked.remove(address)) l._tell('down', address);
+          l._tell('lost', address);
+        }
+        linked.clear();
+      case 'send':
+        final Uint8List data = args!['bytes'];
+        final sent = _wire.then((_) => Future<void>.delayed(Duration.zero));
+        _wire = sent;
+        await sent;
+        if (!linked.contains(ep)) return false;
+        _at(ep!)?._tell('data', address, data);
+    }
+    return true;
+  }
+}
+
 class Phone {
-  Phone(this.air, this.ep, String name, this.dir) {
+  Phone(this.air, this.ep, String name, this.dir, {this.farAir}) {
     boot();
     if (name.isNotEmpty) e.claimName(name);
   }
   final Air air;
+  final FarAir? farAir;
   final String ep;
   final Directory dir;
   late Engine e;
@@ -139,7 +205,11 @@ class Phone {
   final alerts = <Msg>[];
 
   void boot() {
-    e = Engine(Store(dir), FakeRadio(air, ep));
+    final near = FakeRadio(air, ep), f = farAir;
+    e = Engine(
+      Store(dir),
+      f == null ? near : BothRadios(near, FarRadio(FakeFarLink(f, ep))),
+    );
     e.onCall = (c) => calls.add(c?.state);
     e.onSpeech = (b) => heard.addAll(b);
     e.onMessage = (_, m) => alerts.add(m);

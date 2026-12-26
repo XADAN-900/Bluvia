@@ -14,6 +14,7 @@ import '../core/store.dart';
 import '../l10n/s.dart';
 import 'background.dart';
 import 'call_audio.dart';
+import 'far_radio.dart';
 import 'nearby_radio.dart';
 import 'sounds.dart';
 import 'voice.dart';
@@ -29,7 +30,10 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
   static Future<App> create() async {
     final dir = await getApplicationSupportDirectory();
     final app = App(
-      Engine(Store(Directory('${dir.path}/bluvia')), NearbyRadio()),
+      Engine(
+        Store(Directory('${dir.path}/bluvia')),
+        BothRadios(NearbyRadio(), FarRadio(PhoneFarLink())),
+      ),
     );
     await app._wire();
     return app;
@@ -38,7 +42,10 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
   final Engine engine;
   Background? _bg; // these two only on a real phone
   Sounds? _sounds;
-  late final audio = CallAudio(engine.sendSpeech);
+  late final audio = CallAudio(
+    engine.sendSpeech,
+    narrow: () => engine.call != null && engine.isFar(engine.call!.peer),
+  );
   late final voice = VoiceMessages(engine.store);
   Ready ready = Ready.checking;
   bool _visible = true;
@@ -49,10 +56,6 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     engine.onSpeech = audio.play;
     _sounds = Sounds();
-    engine.onDistress = (d) {
-      _sounds?.message();
-      _bg?.sos(d.idStart, d.name);
-    };
     engine.onMessage = (p, m) {
       if (p.muted) return;
       // During a call the sound would disturb the conversation.
@@ -124,12 +127,8 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
     ready == Ready.on ? _noticeBluetooth() : check();
   }
 
-  @visibleForTesting
-  bool checkBluetooth = true;
-
   /// Bluetooth can be switched off while the app is running.
   Future<void> _noticeBluetooth() async {
-    if (!checkBluetooth) return;
     if (await Permission.bluetooth.serviceStatus.isEnabled) return;
     await engine.stop();
     ready = Ready.bluetoothOff;
@@ -148,16 +147,6 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
       if (await Permission.bluetooth.serviceStatus.isEnabled) await check();
     }
     _waiting = false;
-  }
-
-  /// False when the phone could not send the signal.
-  Future<bool> setSos(bool on) async {
-    if (!on) return engine.setSos(false);
-    if (ready == Ready.on) await _noticeBluetooth();
-    if (ready == Ready.needsPermission) await askPermissions();
-    if (ready == Ready.bluetoothOff) await turnOnBluetooth();
-    if (ready != Ready.on) return false;
-    return engine.setSos(true);
   }
 
   Future<void> toggleScan() async {
@@ -230,7 +219,6 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
         _listening = Stopwatch()..start();
       } else {
         await _bg?.keepAlive();
-        if (engine.sos) await engine.setSos(true);
       }
       return Ready.on;
     } catch (e) {

@@ -90,8 +90,12 @@ class Nearby {
             _onEndpointLost?.call(endpointId);
 
             break;
-          case "sos.heard":
-            onSos?.call(args['data'], args['rssi']);
+          case "long.found":
+          case "long.lost":
+          case "long.up":
+          case "long.down":
+          case "long.data":
+            onLong?.call(args);
             break;
           case "onPayloadReceived":
             String endpointId = args['endpointId'] ?? '-1';
@@ -151,16 +155,13 @@ class Nearby {
   static const EventChannel _eventChannel =
       EventChannel('nearby_connections/events');
 
-  /// Distress signals picked up, with their strength in dBm.
-  void Function(Uint8List data, int rssi)? onSos;
+  /// Events of the long range link: Bluetooth 5 on the Coded PHY.
+  void Function(Map<dynamic, dynamic> event)? onLong;
 
-  /// Sends a distress signal at full power; null stops it.
-  Future<bool> sosSend(Uint8List? data) async =>
-      await _channel.invokeMethod('sosSend', {'data': data}) ?? false;
-
-  /// [hard] listens without pause; otherwise it goes easy on the battery.
-  Future<void> sosListen(bool on, {bool hard = false}) async =>
-      await _channel.invokeMethod('sosListen', {'on': on, 'hard': hard});
+  /// Calls 'long.start', 'long.stop', 'long.look', 'long.connect',
+  /// 'long.disconnect' or 'long.send'. False when it did not work.
+  Future<bool> long(String what, [Map<String, dynamic>? args]) async =>
+      await _channel.invokeMethod('long.$what', args) ?? false;
 
   /// Android's own question whether to turn Bluetooth on.
   Future<void> enableBluetooth() async =>

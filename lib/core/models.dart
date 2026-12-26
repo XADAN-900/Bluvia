@@ -144,17 +144,3 @@ class Call {
   CallState state;
   DateTime? since;
 }
-
-/// Someone whose SOS signal this phone picks up.
-class Distress {
-  Distress(this.idStart, this.name, this.rssi, this.at);
-  final String idStart;
-  final String name;
-
-  /// Smoothed signal strength in dBm; closer to zero is closer by.
-  double rssi;
-  DateTime at;
-
-  /// 1 to 5 bars.
-  int get bars => ((rssi + 105) / 12).ceil().clamp(1, 5);
-}

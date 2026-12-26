@@ -93,8 +93,6 @@ class S {
   String get forward => _s[46];
   String get voiceMessage => _s[47];
   String get typing => _s[48];
-  String get sosHint => _s[49];
-  String get needsHelp => _s[50];
 }
 
 class _Delegate extends LocalizationsDelegate<S> {

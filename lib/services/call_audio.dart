@@ -8,7 +8,10 @@ import '../core/adpcm.dart';
 
 /// Microphone to radio and radio to earpiece, in 40 ms frames.
 class CallAudio {
-  CallAudio(this.send);
+  CallAudio(this.send, {required this.narrow});
+
+  /// Whether the link only has room for half the sound quality.
+  final bool Function() narrow;
   final void Function(Uint8List frame) send;
 
   static const _rate = 16000, _frame = 640;
@@ -78,14 +81,15 @@ class CallAudio {
       if (muted) continue;
       final pcm = Int16List(_frame);
       pcm.buffer.asUint8List().setRange(0, _frame * 2, all, at);
-      send(_encoder.encode(pcm));
+      send(_encoder.encode(narrow() ? halfRate(pcm) : pcm));
     }
     _pending.add(Uint8List.sublistView(all, at));
   }
 
   void play(Uint8List frame) {
     if (!_playing) return;
-    final pcm = Adpcm.decode(frame);
+    var pcm = Adpcm.decode(frame);
+    if (pcm.length == _frame ~/ 2) pcm = fullRate(pcm);
     final lead = _gate.admit(pcm.length, _clock.elapsedMilliseconds);
     if (lead == null) return;
     final out = Int16List(lead + pcm.length)..setAll(lead, pcm);

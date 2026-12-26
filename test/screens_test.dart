@@ -326,35 +326,6 @@ void main() {
     app.engine.dispose();
   });
 
-  testWidgets('SOS asks first, sends, and shows others', (t) async {
-    final app = make();
-    app.checkBluetooth = false;
-    await show(t, app, 'en');
-    await t.tap(find.text('Nearby').last);
-    await t.pump(const Duration(milliseconds: 500));
-    await t.tap(find.widgetWithText(OutlinedButton, 'SOS'));
-    await t.pump(const Duration(milliseconds: 500));
-    expect(app.engine.sos, false);
-    await shot(t, 'sos_ask');
-    await t.tap(find.widgetWithText(TextButton, 'SOS'));
-    await t.pump(const Duration(milliseconds: 500));
-    await t.pump(const Duration(milliseconds: 500));
-    expect(app.engine.sos, true);
-    final other = Engine(
-      Store(Directory('${dir.path}/o')),
-      FakeRadio(Air(), 'o'),
-    )..claimName('Zeynep');
-    app.engine.heardSos(other.sosData(), -70);
-    await t.pump();
-    expect(find.text('SOS: Zeynep'), findsOneWidget);
-    await shot(t, 'sos');
-    await t.tap(find.text('Cancel'));
-    await t.pump();
-    expect(app.engine.sos, false);
-    other.dispose();
-    app.engine.dispose();
-  });
-
   testWidgets('right to left', (t) async {
     final app = make();
     await show(t, app, 'ar');

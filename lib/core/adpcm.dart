@@ -70,6 +70,21 @@ class Adpcm {
   }
 }
 
+/// Half the sample rate for the long range link, which has room for no more.
+Int16List halfRate(Int16List pcm) => Int16List.fromList([
+  for (var i = 0; i + 1 < pcm.length; i += 2) (pcm[i] + pcm[i + 1]) ~/ 2,
+]);
+
+Int16List fullRate(Int16List pcm) {
+  final out = Int16List(pcm.length * 2);
+  for (var i = 0; i < pcm.length; i++) {
+    final next = i + 1 < pcm.length ? pcm[i + 1] : pcm[i];
+    out[i * 2] = pcm[i];
+    out[i * 2 + 1] = (pcm[i] + next) ~/ 2;
+  }
+  return out;
+}
+
 /// Decides how much of the incoming speech to play so that a call neither
 /// stutters nor drifts further and further behind the speaker.
 class PlayoutGate {

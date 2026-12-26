@@ -85,23 +85,6 @@ class Background {
     ),
   );
 
-  Future<void> sos(String who, String name) => _notes.show(
-    id: who.hashCode & 0x7ffffff | 0x100,
-    title: 'SOS: $name',
-    body: S.current.needsHelp,
-    notificationDetails: NotificationDetails(
-      android: AndroidNotificationDetails(
-        'sos',
-        'SOS',
-        importance: Importance.max,
-        priority: Priority.max,
-        category: AndroidNotificationCategory.alarm,
-        color: const Color(0xFFFF4D5E),
-        vibrationPattern: Int64List.fromList([0, 600, 200, 600, 200, 600]),
-      ),
-    ),
-  );
-
   Future<void> clear(String peer) =>
       _notes.cancel(id: peer.hashCode & 0x7ffffff | 0x100);
 

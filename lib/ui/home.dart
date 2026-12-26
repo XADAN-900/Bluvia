@@ -68,7 +68,6 @@ class _HomePageState extends State<HomePage> {
           body: Column(
             children: [
               Trouble(widget.app),
-              _Sos(widget.app, _open),
               Expanded(
                 child: _tab == 0
                     ? _Chats(e, _open)
@@ -104,39 +103,6 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
-/// Asks first: a false alarm costs others time.
-class _SosButton extends StatelessWidget {
-  const _SosButton(this.app);
-  final App app;
-
-  @override
-  Widget build(BuildContext context) => app.engine.sos
-      ? const SizedBox.shrink()
-      : OutlinedButton.icon(
-          style: OutlinedButton.styleFrom(
-            foregroundColor: C.red,
-            side: const BorderSide(color: C.red, width: 1.5),
-            minimumSize: const Size(0, 50),
-            padding: const EdgeInsets.symmetric(horizontal: 28),
-          ),
-          onPressed: () async {
-            final ok = await confirm(
-              context,
-              title: 'SOS',
-              body: S.of(context).sosHint,
-              action: 'SOS',
-              icon: 'sos',
-            );
-            if (!ok || await app.setSos(true) || !context.mounted) return;
-            ScaffoldMessenger.of(
-              context,
-            ).showSnackBar(SnackBar(content: Text(S.of(context).bluetoothOff)));
-          },
-          icon: const Pic('sos'),
-          label: const Text('SOS'),
-        );
-}
-
 Future<bool> confirm(
   BuildContext context, {
   required String title,
@@ -167,120 +133,6 @@ Future<bool> confirm(
       ),
     ) ??
     false;
-
-/// My own running signal, and everyone whose signal arrives here.
-class _Sos extends StatelessWidget {
-  const _Sos(this.app, this.open);
-  final App app;
-  final void Function(String, String) open;
-
-  @override
-  Widget build(BuildContext context) {
-    final e = app.engine, s = S.of(context);
-    final heard = e.distress.values.toList()
-      ..sort((a, b) => b.rssi.compareTo(a.rssi));
-    return Column(
-      children: [
-        if (e.sos)
-          _card(
-            icon: 'sos',
-            title: 'SOS',
-            body: s.sosHint,
-            trailing: TextButton(
-              style: TextButton.styleFrom(foregroundColor: C.text),
-              onPressed: () => app.setSos(false),
-              child: Text(MaterialLocalizations.of(context).cancelButtonLabel),
-            ),
-          ),
-        for (final d in heard.take(3))
-          _card(
-            icon: 'sos',
-            title: 'SOS: ${d.name}',
-            body: s.needsHelp,
-            trailing: Padding(
-              padding: const EdgeInsetsDirectional.only(end: 12),
-              child: _Bars(d.bars),
-            ),
-            onTap: switch (e.personBehind(d)) {
-              final String id => () => open(id, d.name),
-              null => null,
-            },
-          ),
-      ],
-    );
-  }
-
-  Widget _card({
-    required String icon,
-    required String title,
-    required String body,
-    required Widget trailing,
-    VoidCallback? onTap,
-  }) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-    child: Material(
-      color: const Color(0xFF4A1220),
-      borderRadius: BorderRadius.circular(20),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 4, 12),
-          child: Row(
-            children: [
-              Pic(icon, size: 30, color: C.red),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      body,
-                      style: const TextStyle(fontSize: 13, height: 1.3),
-                    ),
-                  ],
-                ),
-              ),
-              trailing,
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
-/// Signal strength: more bars, closer by.
-class _Bars extends StatelessWidget {
-  const _Bars(this.level);
-  final int level;
-
-  @override
-  Widget build(BuildContext context) => Row(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.end,
-    children: [
-      for (var i = 1; i <= 5; i++)
-        Container(
-          width: 6,
-          height: 6.0 + i * 5,
-          margin: const EdgeInsetsDirectional.only(start: 3),
-          decoration: BoxDecoration(
-            color: i <= level ? C.mint : Colors.white24,
-            borderRadius: BorderRadius.circular(3),
-          ),
-        ),
-    ],
-  );
-}
 
 /// Says what is in the way and offers the one button that fixes it.
 class Trouble extends StatelessWidget {
@@ -511,9 +363,7 @@ class _Nearby extends StatelessWidget {
             ? s.noOneFound
             : s.nearby,
         s.searchingHint,
-        action: Column(
-          children: [button, const SizedBox(height: 12), _SosButton(app)],
-        ),
+        action: button,
       );
     }
     return ListView.builder(
@@ -528,8 +378,6 @@ class _Nearby extends StatelessWidget {
                   Radar(size: 150, active: on),
                   const SizedBox(height: 8),
                   button,
-                  const SizedBox(height: 10),
-                  _SosButton(app),
                 ],
               ),
             ),
