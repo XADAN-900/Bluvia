@@ -28,7 +28,7 @@ class Background {
     );
     await _notes.initialize(
       settings: const InitializationSettings(
-        android: AndroidInitializationSettings('@drawable/ic_note'),
+        android: AndroidInitializationSettings('ic_note'),
       ),
       onDidReceiveNotificationResponse: (r) {
         if (r.payload != null) onTap(r.payload!);

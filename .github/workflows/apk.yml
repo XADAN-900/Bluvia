@@ -19,10 +19,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: screens, path: test/shots, if-no-files-found: ignore }
-      - run: |
-          cd test/shots && git init -q -b screens && git add . 
-          git -c user.name=ci -c user.email=ci@localhost commit -qm screens
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" screens
       # The same signing key every time, so a new APK installs over the old one.
       - uses: actions/cache@v4
         with: { path: ~/.android/debug.keystore, key: bluvia-signing }

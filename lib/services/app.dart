@@ -52,8 +52,12 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
     };
     engine.onCall = _onCall;
     final bg = Background();
-    await bg.init((peer) => onOpenChat(peer));
-    _bg = bg;
+    try {
+      await bg.init((peer) => onOpenChat(peer));
+      _bg = bg;
+    } catch (e) {
+      debugPrint('notifications: $e'); // chatting still works without them
+    }
   }
 
   Future<void> _onCall(Call? c) async {
