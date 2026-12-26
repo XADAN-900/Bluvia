@@ -9,6 +9,8 @@ import 'package:crypto/crypto.dart';
 import 'models.dart';
 import 'store.dart';
 
+enum Option { messageSound, ringtone, vibration }
+
 enum Transfer { running, done, failed }
 
 /// The wireless link. The app uses Nearby Connections; tests use a fake one.
@@ -64,6 +66,7 @@ class Engine {
     id = s?['id'] ?? newId();
     name = s?['name'] ?? '';
     face = s?['face'] ?? '';
+    _off.addAll((s?['off'] as List? ?? const []).cast<String>());
     for (final p in (s?['peers'] as List? ?? const [])) {
       final peer = Peer.fromJson(p);
       peers[peer.id] = peer;
@@ -76,6 +79,14 @@ class Engine {
   late final String id;
   late String name;
   late String face;
+  final _off = <String>{}; // everything is on until switched off
+
+  bool isOn(Option o) => !_off.contains(o.name);
+  void setOption(Option o, bool on) {
+    on ? _off.remove(o.name) : _off.add(o.name);
+    _save();
+    onChange();
+  }
   late final Timer _timer;
 
   final peers = <String, Peer>{};
@@ -534,6 +545,7 @@ class Engine {
     'id': id,
     'name': name,
     'face': face,
+    'off': _off.toList(),
     'peers': peers.values.toList(),
   });
 

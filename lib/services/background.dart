@@ -36,6 +36,15 @@ class Background {
     );
   }
 
+  /// Channels of earlier versions, whose sound could not be switched off.
+  Future<void> dropOldChannels() async {
+    final android = _notes.resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin>();
+    for (final id in ['messages', 'calls']) {
+      await android?.deleteNotificationChannel(channelId: id);
+    }
+  }
+
   /// The microphone may only be used behind other apps while a call is on.
   Future<void> keepAlive({bool inCall = false}) async {
     await fg.FlutterForegroundTask.stopService();
@@ -50,15 +59,18 @@ class Background {
     );
   }
 
-  Future<void> message(String peer, String name, String text) => _notes.show(
+  Future<void> message(String peer, String name, String text,
+      {required bool vibrate}) => _notes.show(
     id: peer.hashCode & 0x7ffffff | 0x100,
     title: name,
     body: text,
     payload: peer,
     notificationDetails: NotificationDetails(
       android: AndroidNotificationDetails(
-        'messages',
+        vibrate ? 'messages_buzz' : 'messages_still',
         S.current.chats,
+        playSound: false, // Sounds takes care of that
+        enableVibration: vibrate,
         importance: Importance.high,
         priority: Priority.high,
         category: AndroidNotificationCategory.message,
@@ -70,26 +82,28 @@ class Background {
   Future<void> clear(String peer) =>
       _notes.cancel(id: peer.hashCode & 0x7ffffff | 0x100);
 
-  Future<void> ring(String peer, String name) => _notes.show(
+  Future<void> ring(String peer, String name,
+      {required bool vibrate}) => _notes.show(
     id: _callNote,
     title: name,
     body: S.current.incomingCall,
     payload: peer,
     notificationDetails: NotificationDetails(
       android: AndroidNotificationDetails(
-        'calls',
+        vibrate ? 'calls_buzz' : 'calls_still',
         S.current.incomingCall,
+        playSound: false,
+        enableVibration: vibrate,
+        vibrationPattern: vibrate
+            ? Int64List.fromList([0, 900, 1100])
+            : null,
         importance: Importance.max,
         priority: Priority.max,
         category: AndroidNotificationCategory.call,
         ongoing: true,
         autoCancel: false,
         color: _blue,
-        sound: const UriAndroidNotificationSound(
-          'content://settings/system/ringtone',
-        ),
-        audioAttributesUsage: AudioAttributesUsage.notificationRingtone,
-        additionalFlags: Int32List.fromList([4]), // keep ringing
+        additionalFlags: Int32List.fromList([4]), // keep buzzing
       ),
     ),
   );

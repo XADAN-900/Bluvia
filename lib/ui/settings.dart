@@ -2,29 +2,22 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../core/engine.dart';
 import '../l10n/s.dart';
 import '../services/app.dart';
 import 'theme.dart';
 
-Future<void> showProfile(BuildContext context, App app) =>
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: C.panel,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (_) => _Profile(app),
-    );
-
-/// Shows a chosen photo first; it only counts once it is saved.
-class _Profile extends StatefulWidget {
-  const _Profile(this.app);
+/// Profile photo and sounds. A chosen photo is shown first and only counts
+/// once it is saved.
+class SettingsPage extends StatefulWidget {
+  const SettingsPage(this.app, {super.key});
   final App app;
   @override
-  State<_Profile> createState() => _ProfileState();
+  State<SettingsPage> createState() => _SettingsPageState();
 }
 
-class _ProfileState extends State<_Profile> {
-  static const _size = 200.0;
+class _SettingsPageState extends State<SettingsPage> {
+  static const _size = 160.0;
   Uint8List? _preview;
 
   Future<void> _choose() async {
@@ -34,14 +27,14 @@ class _ProfileState extends State<_Profile> {
 
   @override
   Widget build(BuildContext context) {
-    final e = widget.app.engine, m = MaterialLocalizations.of(context);
+    final s = S.of(context), e = widget.app.engine;
+    final m = MaterialLocalizations.of(context);
     final preview = _preview;
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(24, 4, 24, 28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+    return Scaffold(
+      appBar: AppBar(title: Text(s.settings)),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
           children: [
             Center(
               child: preview == null
@@ -56,20 +49,20 @@ class _ProfileState extends State<_Profile> {
                       ),
                     ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
             Text(
               e.name,
               textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 20),
             FilledButton.icon(
               style: FilledButton.styleFrom(
                 backgroundColor: preview == null ? C.blue : C.raised,
               ),
               onPressed: _choose,
               icon: const Pic('photo'),
-              label: Text(S.of(context).photo),
+              label: Text(s.photo),
             ),
             if (preview != null) ...[
               const SizedBox(height: 12),
@@ -90,7 +83,7 @@ class _ProfileState extends State<_Profile> {
                     child: FilledButton(
                       onPressed: () {
                         e.setFace(preview);
-                        Navigator.pop(context);
+                        setState(() => _preview = null);
                       },
                       child: Text(m.saveButtonLabel),
                     ),
@@ -98,9 +91,32 @@ class _ProfileState extends State<_Profile> {
                 ],
               ),
             ],
+            const SizedBox(height: 28),
+            Material(
+              color: C.panel,
+              borderRadius: BorderRadius.circular(20),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                children: [
+                  _toggle('bell', s.notificationSound, Option.messageSound),
+                  _toggle('ringing', s.ringtone, Option.ringtone),
+                  _toggle('vibrate', s.vibration, Option.vibration),
+                ],
+              ),
+            ),
           ],
         ),
       ),
     );
   }
+
+  Widget _toggle(String icon, String label, Option option) => SwitchListTile(
+    contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
+    secondary: Pic(icon, color: C.sky),
+    title: Text(label),
+    activeTrackColor: C.mint,
+    activeThumbColor: C.ink,
+    value: widget.app.engine.isOn(option),
+    onChanged: (on) => setState(() => widget.app.engine.setOption(option, on)),
+  );
 }

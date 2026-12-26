@@ -140,7 +140,7 @@ void main() {
     app.engine.dispose();
   }, timeout: const Timeout(Duration(seconds: 60)));
 
-  testWidgets('the profile menu previews a photo before saving it', (t) async {
+  testWidgets('settings preview a photo before saving it', (t) async {
     final app = make();
     late Uint8List png;
     await t.runAsync(() async {
@@ -164,7 +164,7 @@ void main() {
       }
     }
     await show(t, app, 'en');
-    await t.tap(find.byTooltip('Photo'));
+    await t.tap(find.byTooltip('Settings'));
     await settle();
     expect(asked, 0);
     expect(find.text('Deniz'), findsOneWidget);
@@ -182,6 +182,14 @@ void main() {
     await t.tap(find.text('Save'));
     await settle();
     expect(File(app.engine.myFace!).readAsBytesSync(), png);
+    await t.tap(find.text('Ringtone'));
+    await settle();
+    expect(app.engine.isOn(Option.ringtone), false);
+    expect(app.engine.isOn(Option.messageSound), true);
+    await shot(t, 'settings');
+    final again = Engine(Store(dir), FakeRadio(Air(), 'z'));
+    expect(again.isOn(Option.ringtone), false);
+    again.dispose();
     app.engine.dispose();
   }, timeout: const Timeout(Duration(seconds: 60)));
 
@@ -245,6 +253,14 @@ void main() {
     app.engine.dispose();
   });
 
+  test('the sounds are in the app', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    for (final n in ['ring', 'ringback', 'message']) {
+      final d = await rootBundle.load('assets/sounds/$n.ogg');
+      expect(d.lengthInBytes, greaterThan(3000));
+    }
+  });
+
   testWidgets('every language fits on a small phone', (t) async {
     final app = make();
     final empty = Directory('${dir.path}/new');
@@ -272,6 +288,15 @@ void main() {
       }
     }
     t.view.reset();
+    for (final l in S.supported) {
+      await t.pumpWidget(BluviaApp(app, key: UniqueKey(), locale: l));
+      await t.pump();
+      await t.tap(find.byTooltip(S.forLocale(l).settings));
+      await t.pump();
+      await t.pump(const Duration(seconds: 1));
+      expect(find.text(S.forLocale(l).vibration), findsOneWidget, reason: '$l');
+      expect(t.takeException(), null, reason: '$l');
+    }
     fresh.engine.dispose();
     app.engine.dispose();
   });

@@ -15,6 +15,7 @@ import '../l10n/s.dart';
 import 'background.dart';
 import 'call_audio.dart';
 import 'nearby_radio.dart';
+import 'sounds.dart';
 
 enum Ready { checking, needsPermission, bluetoothOff, locationOff, failed, on }
 
@@ -32,7 +33,8 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   final Engine engine;
-  Background? _bg; // only on a real phone
+  Background? _bg; // these two only on a real phone
+  Sounds? _sounds;
   late final audio = CallAudio(engine.sendSpeech);
   Ready ready = Ready.checking;
   bool _visible = true;
@@ -42,7 +44,12 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _wire() async {
     WidgetsBinding.instance.addObserver(this);
     engine.onSpeech = audio.play;
+    _sounds = Sounds();
     engine.onMessage = (p, m) {
+      // During a call the sound would disturb the conversation.
+      if (engine.isOn(Option.messageSound) && engine.call == null) {
+        _sounds?.message();
+      }
       if (_visible && engine.openChat == p.id) return;
       final s = S.current;
       _bg?.message(p.id, engine.nameOf(p.id), switch (m.kind) {
@@ -51,13 +58,14 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
         Kind.video => s.video,
         Kind.file => m.text,
         Kind.call => s.missedCall,
-      });
+      }, vibrate: engine.isOn(Option.vibration));
     };
     engine.onCall = _onCall;
     final bg = Background();
     try {
       await bg.init((peer) => onOpenChat(peer));
       _bg = bg;
+      await bg.dropOldChannels();
     } catch (e) {
       debugPrint('notifications: $e'); // chatting still works without them
     }
@@ -65,9 +73,16 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _onCall(Call? c) async {
     if (c?.state == CallState.incoming) {
-      await _bg?.ring(c!.peer, engine.nameOf(c.peer));
+      if (engine.isOn(Option.ringtone)) _sounds?.ring();
+      await _bg?.ring(c!.peer, engine.nameOf(c.peer),
+          vibrate: engine.isOn(Option.vibration));
       return;
     }
+    if (c?.state == CallState.outgoing) {
+      await _sounds?.ringback();
+      return;
+    }
+    await _sounds?.stop();
     await _bg?.stopRing();
     final talk = c?.state == CallState.active;
     if (talk == _talking) return;

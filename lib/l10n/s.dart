@@ -77,6 +77,10 @@ class S {
   String get turnOnBluetooth => _s[32];
   String get tapToScan => _s[33];
   String get stopScan => _s[34];
+  String get settings => _s[35];
+  String get notificationSound => _s[36];
+  String get ringtone => _s[37];
+  String get vibration => _s[38];
 }
 
 class _Delegate extends LocalizationsDelegate<S> {
