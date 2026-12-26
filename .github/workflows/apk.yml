@@ -34,6 +34,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: apk, path: Bluvia.apk }
       - run: |
-          gh release delete v1.3.0 --yes --cleanup-tag || true
-          gh release create v1.3.0 Bluvia.apk --title "Bluvia 1.3.0" --notes "Android APK" --target "$GITHUB_SHA"
+          gh release delete v1.4.0 --yes --cleanup-tag || true
+          gh release create v1.4.0 Bluvia.apk --title "Bluvia 1.4.0" --notes "Android APK" --target "$GITHUB_SHA"
         env: { GH_TOKEN: "${{ github.token }}" }

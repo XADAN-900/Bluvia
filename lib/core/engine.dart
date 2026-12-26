@@ -140,9 +140,24 @@ class Engine {
   bool scanning = false;
   bool _looking = false;
 
+  /// A scan that meets nobody for this long stops by itself.
+  Duration scanLimit = const Duration(minutes: 1);
+  bool nobodyFound = false;
+  Timer? _scanTimer;
+
   Future<void> setScanning(bool on) async {
     scanning = on;
-    if (on) nearby.removeWhere((pid, _) => !isConnected(pid));
+    nobodyFound = false;
+    _scanTimer?.cancel();
+    if (on) {
+      nearby.removeWhere((pid, _) => !isConnected(pid));
+      _scanTimer = Timer(scanLimit, () {
+        if (nearby.isNotEmpty) return;
+        setScanning(false).catchError((_) {});
+        nobodyFound = true;
+        onChange();
+      });
+    }
     onChange();
     if (on && _looking) {
       // Begin afresh, so people found before are reported again.
@@ -178,7 +193,8 @@ class Engine {
       linkDown(l.ep);
     }
     await radio.stop();
-    _looking = scanning = false;
+    _scanTimer?.cancel();
+    _looking = scanning = nobodyFound = false;
     onChange();
   }
 
@@ -315,6 +331,7 @@ class Engine {
 
   void dispose() {
     _timer.cancel();
+    _scanTimer?.cancel();
     _ringTimer?.cancel();
   }
 

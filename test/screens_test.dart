@@ -206,6 +206,14 @@ void main() {
     await app.engine.setScanning(true);
     await t.pump(const Duration(milliseconds: 900));
     expect(find.text('Stop scanning'), findsOneWidget);
+    await t.pump(const Duration(seconds: 58));
+    expect(find.text('No one found'), findsNothing);
+    await t.pump(const Duration(seconds: 2));
+    await t.pump();
+    expect(find.text('No one found'), findsOneWidget);
+    expect(find.text('Tap to scan'), findsOneWidget);
+    await shot(t, 'nobody');
+    await app.engine.setScanning(true);
     app.engine.found('x', '$ada|Ada');
     app.engine.found('y', '$emre|Emre');
     await t.pump();

@@ -81,6 +81,7 @@ class S {
   String get notificationSound => _s[36];
   String get ringtone => _s[37];
   String get vibration => _s[38];
+  String get noOneFound => _s[39];
 }
 
 class _Delegate extends LocalizationsDelegate<S> {

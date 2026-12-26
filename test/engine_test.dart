@@ -45,6 +45,29 @@ void main() {
     d.e.dispose();
   });
 
+  test('a scan that meets nobody stops by itself, one that does goes on',
+      () async {
+    final alone = Phone(Air(), 'C', 'Cem', Directory('${root.path}/c'));
+    alone.e.scanLimit = const Duration(milliseconds: 200);
+    await alone.e.start();
+    await alone.e.setScanning(true);
+    expect(alone.e.nobodyFound, false);
+    await settle();
+    expect(alone.e.scanning, false);
+    expect(alone.e.nobodyFound, true);
+    await alone.e.setScanning(true);
+    expect(alone.e.nobodyFound, false);
+    await alone.e.setScanning(false);
+    await settle();
+    expect(alone.e.nobodyFound, false);
+    alone.e.dispose();
+    a.e.scanLimit = const Duration(milliseconds: 200);
+    await a.e.setScanning(true);
+    await settle();
+    expect(a.e.scanning, true);
+    expect(a.e.people.length, 1);
+  });
+
   test('opening a chat finds that person again without a scan', () async {
     a.e.open(b.e.id, 'Bora');
     await settle();

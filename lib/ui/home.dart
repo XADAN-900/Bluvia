@@ -303,7 +303,11 @@ class _Nearby extends StatelessWidget {
     if (people.isEmpty) {
       return _Empty(
         Radar(size: 220, active: on),
-        on ? s.searching : s.nearby,
+        on
+            ? s.searching
+            : e.nobodyFound
+            ? s.noOneFound
+            : s.nearby,
         s.searchingHint,
         action: button,
       );
