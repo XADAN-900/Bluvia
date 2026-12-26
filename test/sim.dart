@@ -23,21 +23,23 @@ class FakeRadio extends PeerRadio {
   final linked = <String, FakeRadio>{};
   Future<void> _wire = Future.value();
 
+  bool looking = false;
+
   @override
   Future<void> start(String n) async {
     name = n;
     if (!air.radios.contains(this)) air.radios.add(this);
     for (final r in air.radios) {
-      if (r == this) continue;
-      r.events.found(ep, n);
-      if (r.name != null) events.found(r.ep, r.name!);
+      if (r != this && r.looking) r.events.found(ep, n);
     }
   }
 
   @override
-  Future<void> listen() async {
+  Future<void> look(bool on) async {
+    looking = on;
+    if (!on) return;
     if (!air.radios.contains(this)) air.radios.add(this);
-    for (final r in air.radios) {
+    for (final r in air.radios.toList()) {
       if (r != this && r.name != null) events.found(r.ep, r.name!);
     }
   }
@@ -49,6 +51,7 @@ class FakeRadio extends PeerRadio {
     }
     air.radios.remove(this);
     name = null;
+    looking = false;
     for (final r in air.radios) {
       r.events.lost(ep);
     }

@@ -19,7 +19,6 @@ class NearbyRadio extends PeerRadio {
   Future<void> start(String name) async {
     _name = name;
     await _nearby.stopAdvertising();
-    await _nearby.stopDiscovery();
     await _nearby.startAdvertising(
       name,
       _strategy,
@@ -28,16 +27,12 @@ class NearbyRadio extends PeerRadio {
       onConnectionResult: _onResult,
       onDisconnected: _onDown,
     );
-    await _discover();
   }
 
   @override
-  Future<void> listen() async {
+  Future<void> look(bool on) async {
     await _nearby.stopDiscovery();
-    await _discover();
-  }
-
-  Future<void> _discover() async {
+    if (!on) return;
     await _nearby.startDiscovery(
       _name,
       _strategy,

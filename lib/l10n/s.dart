@@ -74,6 +74,9 @@ class S {
   String get cantOpen => _s[29];
   String get nameFixed => _s[30];
   String get nameTaken => _s[31];
+  String get turnOnBluetooth => _s[32];
+  String get tapToScan => _s[33];
+  String get stopScan => _s[34];
 }
 
 class _Delegate extends LocalizationsDelegate<S> {

@@ -91,7 +91,46 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _visible = state == AppLifecycleState.resumed;
-    if (_visible && ready != Ready.on && ready != Ready.checking) check();
+    if (!_visible || ready == Ready.checking) return;
+    ready == Ready.on ? _noticeBluetooth() : check();
+  }
+
+  /// Bluetooth can be switched off while the app is running.
+  Future<void> _noticeBluetooth() async {
+    if (await Permission.bluetooth.serviceStatus.isEnabled) return;
+    await engine.stop();
+    ready = Ready.bluetoothOff;
+    notifyListeners();
+  }
+
+  bool _waiting = false;
+
+  /// Android asks the user; then wait for Bluetooth to come up.
+  Future<void> turnOnBluetooth() async {
+    await Nearby().enableBluetooth();
+    if (_waiting) return;
+    _waiting = true;
+    for (var i = 0; i < 30 && ready == Ready.bluetoothOff; i++) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+      if (await Permission.bluetooth.serviceStatus.isEnabled) await check();
+    }
+    _waiting = false;
+  }
+
+  Future<void> toggleScan() async {
+    if (engine.scanning) return engine.setScanning(false);
+    if (ready == Ready.on) await _noticeBluetooth();
+    if (ready == Ready.needsPermission) await askPermissions();
+    if (ready == Ready.bluetoothOff) return turnOnBluetooth();
+    if (ready != Ready.on) await check();
+    if (ready != Ready.on) return;
+    try {
+      await engine.setScanning(true);
+    } catch (e) {
+      debugPrint('scan: $e');
+      ready = Ready.failed;
+      notifyListeners();
+    }
   }
 
   static const _bluetooth = [

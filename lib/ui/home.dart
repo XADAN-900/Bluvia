@@ -113,34 +113,60 @@ class Trouble extends StatelessWidget {
         s.allow,
         app.askPermissions,
       ),
-      Ready.bluetoothOff => ('bluetooth', s.bluetoothOff, s.retry, app.check),
+      Ready.bluetoothOff => (
+        'bluetooth',
+        s.bluetoothOff,
+        s.turnOnBluetooth,
+        app.turnOnBluetooth,
+      ),
       Ready.locationOff => ('location', s.locationOff, s.retry, app.check),
       Ready.failed => ('nearby', s.searchingHint, s.retry, app.check),
       _ => ('', '', '', app.check),
     };
     if (text.isEmpty) return const SizedBox.shrink();
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-      padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 8, 12),
-      decoration: BoxDecoration(
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+      child: Material(
         color: C.raised,
         borderRadius: BorderRadius.circular(20),
-      ),
-      child: Row(
-        children: [
-          Pic(icon, color: C.mint),
-          const SizedBox(width: 14),
-          Expanded(child: Text(text, style: const TextStyle(height: 1.35))),
-          TextButton(onPressed: act, child: Text(label)),
-        ],
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: act,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                Pic(icon, size: 28, color: C.mint),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(text, style: const TextStyle(height: 1.35)),
+                      const SizedBox(height: 4),
+                      Text(
+                        label,
+                        style: const TextStyle(
+                          color: C.sky,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
 }
 
 class _Empty extends StatelessWidget {
-  const _Empty(this.picture, this.title, this.hint);
+  const _Empty(this.picture, this.title, this.hint, {this.action});
   final Widget picture;
+  final Widget? action;
   final String title, hint;
 
   @override
@@ -162,6 +188,7 @@ class _Empty extends StatelessWidget {
             textAlign: TextAlign.center,
             style: const TextStyle(fontSize: 15, height: 1.4, color: C.soft),
           ),
+          if (action != null) ...[const SizedBox(height: 24), action!],
         ],
       ),
     ),
@@ -259,12 +286,21 @@ class _Nearby extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = S.of(context), e = app.engine, people = e.people;
-    final on = app.ready == Ready.on;
+    final on = e.scanning;
+    final button = FilledButton.icon(
+      style: FilledButton.styleFrom(
+        backgroundColor: on ? C.raised : C.blue,
+      ),
+      onPressed: app.toggleScan,
+      icon: Pic(on ? 'stop' : 'nearby'),
+      label: Text(on ? s.stopScan : s.tapToScan, textAlign: TextAlign.center),
+    );
     if (people.isEmpty) {
       return _Empty(
         Radar(size: 220, active: on),
         on ? s.searching : s.nearby,
         s.searchingHint,
+        action: button,
       );
     }
     return ListView.builder(
@@ -273,8 +309,14 @@ class _Nearby extends StatelessWidget {
         if (i == 0) {
           return Center(
             child: Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Radar(size: 150, active: on),
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: Column(
+                children: [
+                  Radar(size: 150, active: on),
+                  const SizedBox(height: 8),
+                  button,
+                ],
+              ),
             ),
           );
         }

@@ -14,10 +14,11 @@ enum Transfer { running, done, failed }
 /// The wireless link. The app uses Nearby Connections; tests use a fake one.
 abstract class PeerRadio {
   late Engine events;
+  /// Makes this phone visible under [name].
   Future<void> start(String name);
 
-  /// Looks around without being visible, before there is a name.
-  Future<void> listen();
+  /// Looks for others, or stops looking. Being visible is separate.
+  Future<void> look(bool on);
   Future<void> stop();
   Future<void> connect(String ep);
   Future<void> disconnect(String ep);
@@ -117,8 +118,48 @@ class Engine {
   bool isConnecting(String peer) =>
       !isConnected(peer) && nearby.containsKey(peer);
 
-  Future<void> start() =>
-      name.isEmpty ? radio.listen() : radio.start('$id|$name');
+  Future<void> start() async {
+    await radio.look(false);
+    _looking = false;
+    if (name.isNotEmpty) await radio.start('$id|$name');
+    await _syncLook();
+  }
+
+  /// True while the user has the scan running.
+  bool scanning = false;
+  bool _looking = false;
+
+  Future<void> setScanning(bool on) async {
+    scanning = on;
+    if (on) nearby.removeWhere((pid, _) => !isConnected(pid));
+    onChange();
+    if (on && _looking) {
+      // Begin afresh, so people found before are reported again.
+      await radio.look(false);
+      _looking = false;
+    }
+    await _syncLook();
+  }
+
+  /// Looking is up to the user, with two exceptions: finding out which names
+  /// are taken, and reaching the person whose chat is open.
+  Future<void> _syncLook() async {
+    final chat = openChat;
+    final want = scanning || name.isEmpty ||
+        (chat != null && !isConnected(chat));
+    if (want == _looking) return;
+    _looking = want;
+    try {
+      await radio.look(want);
+    } catch (_) {
+      _looking = false;
+      scanning = false;
+      onChange();
+      if (want) rethrow;
+    }
+  }
+
+  void _followChat() => _syncLook().catchError((_) {});
 
   Future<void> stop() async {
     nearby.clear();
@@ -126,6 +167,7 @@ class Engine {
       linkDown(l.ep);
     }
     await radio.stop();
+    _looking = scanning = false;
     onChange();
   }
 
@@ -250,11 +292,14 @@ class Engine {
     openChat = peer;
     _markRead(peer);
     _tryConnect(peer, now: true);
+    _followChat();
     onChange();
   }
 
   void close(String peer) {
-    if (openChat == peer) openChat = null;
+    if (openChat != peer) return;
+    openChat = null;
+    _followChat();
   }
 
   void dispose() {
@@ -401,7 +446,7 @@ class Engine {
   }
 
   void _tick() {
-    for (final pid in nearby.keys.toList()) {
+    for (final pid in _looking ? nearby.keys.toList() : const <String>[]) {
       _tryConnect(pid);
     }
     for (final l in _links.values.toList()) {
@@ -420,7 +465,7 @@ class Engine {
     // One side starts, the other only steps in if that did not work; two
     // requests crossing in the air would cancel each other out.
     p.tries++;
-    if (!now && id.compareTo(pid) > 0 && p.tries % 3 != 0) return;
+    if (!now && id.compareTo(pid) > 0 && p.tries.isOdd) return;
     p.connectingSince = DateTime.now();
     radio.connect(p.ep).catchError((_) => connectFailed(p.ep));
   }
@@ -463,6 +508,7 @@ class Engine {
     if (l.peer != null && call?.peer == l.peer && _linkOf(l.peer!) == null) {
       _finishCall(missed: call!.state == CallState.incoming);
     }
+    _followChat();
     onChange();
   }
 
@@ -728,6 +774,7 @@ class Engine {
       _deliver(l, m);
     }
     if (openChat == p.id || p.unread == 0) _markRead(p.id);
+    _followChat();
     onChange();
   }
 

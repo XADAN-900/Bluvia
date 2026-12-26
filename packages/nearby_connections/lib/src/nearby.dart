@@ -148,6 +148,10 @@ class Nearby {
   static const EventChannel _eventChannel =
       EventChannel('nearby_connections/events');
 
+  /// Android's own question whether to turn Bluetooth on.
+  Future<void> enableBluetooth() async =>
+      await _channel.invokeMethod('enableBluetooth');
+
   /// Android API level of this phone.
   Future<int> sdkInt() async => await _channel.invokeMethod('sdkInt') ?? 0;
 

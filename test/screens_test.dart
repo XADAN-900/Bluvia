@@ -191,10 +191,16 @@ void main() {
     expect(find.text('Ada'), findsOneWidget);
     expect(find.text('Missed call'), findsOneWidget);
     await shot(t, 'chats');
-    app.engine.found('x', '$ada|Ada');
-    app.engine.found('y', '$emre|Emre');
     await t.tap(find.text('Nearby').last);
     await t.pump(const Duration(milliseconds: 900));
+    expect(find.text('Tap to scan'), findsOneWidget);
+    await shot(t, 'idle');
+    await app.engine.setScanning(true);
+    await t.pump(const Duration(milliseconds: 900));
+    expect(find.text('Stop scanning'), findsOneWidget);
+    app.engine.found('x', '$ada|Ada');
+    app.engine.found('y', '$emre|Emre');
+    await t.pump();
     await shot(t, 'nearby');
     await t.tap(find.text('Ada'));
     for (var i = 0; i < 8; i++) {
@@ -222,6 +228,15 @@ void main() {
     await t.pump(const Duration(seconds: 20));
   });
 
+  testWidgets('bluetooth off says how to turn it on', (t) async {
+    final app = make()..ready = Ready.bluetoothOff;
+    await show(t, app, 'tr');
+    expect(find.text('Bluetooth kapalı'), findsOneWidget);
+    expect(find.text('Bluetooth’u açmak için tıkla'), findsOneWidget);
+    await shot(t, 'bluetooth');
+    app.engine.dispose();
+  });
+
   testWidgets('right to left', (t) async {
     final app = make();
     await show(t, app, 'ar');
@@ -241,13 +256,18 @@ void main() {
       await t.pump();
       expect(find.text(S.forLocale(l).nameFixed), findsOneWidget, reason: '$l');
       expect(t.takeException(), null, reason: '$l');
-      for (final ready in [Ready.on, Ready.needsPermission]) {
+      for (final ready in [Ready.on, Ready.needsPermission, Ready.bluetoothOff]) {
         app.ready = ready;
         t.view.physicalSize = const Size(720, 1280);
         t.view.devicePixelRatio = 2;
         await t.pumpWidget(BluviaApp(app, key: UniqueKey(), locale: l));
         await t.pump();
         expect(find.text(S.forLocale(l).chats), findsWidgets, reason: '$l');
+        expect(t.takeException(), null, reason: '$l');
+        await t.tap(find.byType(NavigationDestination).last);
+        await t.pump();
+        expect(find.text(S.forLocale(l).tapToScan), findsOneWidget,
+            reason: '$l');
         expect(t.takeException(), null, reason: '$l');
       }
     }

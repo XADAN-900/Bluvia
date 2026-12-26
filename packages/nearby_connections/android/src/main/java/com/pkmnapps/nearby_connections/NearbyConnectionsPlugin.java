@@ -85,6 +85,15 @@ public class NearbyConnectionsPlugin implements MethodCallHandler, FlutterPlugin
 					main.post(() -> result.success(copied));
 				});
 				break;
+			case "enableBluetooth":
+				try {
+					activity.startActivity(new android.content.Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE));
+				} catch (Exception e) {
+					Log.w("nearby_connections", "no Bluetooth prompt", e);
+					activity.startActivity(new android.content.Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS));
+				}
+				result.success(null);
+				break;
 			case "sdkInt":
 				result.success(VERSION.SDK_INT);
 				break;

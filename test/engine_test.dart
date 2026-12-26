@@ -23,6 +23,42 @@ void main() {
     b = Phone(air, 'B', 'Bora', Directory('${root.path}/b'));
     await a.e.start();
     await b.e.start();
+    await a.e.setScanning(true);
+    await b.e.setScanning(true);
+  });
+
+  test('nobody is looked for until the scan is started, and stop stops it',
+      () async {
+    final c = Phone(air, 'C', 'Cem', Directory('${root.path}/c'));
+    await c.e.start();
+    await settle();
+    expect(c.e.people, isEmpty);
+    await c.e.setScanning(true);
+    expect(c.e.people.length, 2);
+    await c.e.setScanning(false);
+    final d = Phone(air, 'D', 'Duru', Directory('${root.path}/d'));
+    await d.e.start();
+    await settle();
+    expect(c.e.people.length, 2);
+    expect(a.e.people.length, 3);
+    c.e.dispose();
+    d.e.dispose();
+  });
+
+  test('opening a chat finds that person again without a scan', () async {
+    a.e.open(b.e.id, 'Bora');
+    await settle();
+    a.e.sendText(b.e.id, 'one');
+    await settle();
+    await a.reboot();
+    await b.reboot();
+    a.e.sendText(b.e.id, 'two');
+    await settle();
+    expect(a.e.isConnected(b.e.id), false);
+    a.e.open(b.e.id, 'Bora');
+    await settle();
+    expect(a.e.scanning, false);
+    expect(b.e.messages(a.e.id).last.text, 'two');
   });
   tearDown(() {
     a.e.dispose();
@@ -199,7 +235,7 @@ void main() {
 
   test('two people who picked one name apart are told apart', () async {
     final far = Phone(Air(), 'C', 'Bora', Directory('${root.path}/c'));
-    a.e.found('C', '${far.e.id}|Bora');
+    a.e.found('F', '${far.e.id}|Bora');
     final names = a.e.people.map((p) => a.e.nameOf(p.id)).toSet();
     expect(names.length, 2);
     expect(names.every((n) => n.startsWith('Bora #')), true);
