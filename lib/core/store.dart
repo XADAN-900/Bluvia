@@ -29,9 +29,11 @@ class Store {
     }
   }
 
+  /// Replacing the file in one move keeps it whole; forcing it to the disk
+  /// each time would make the screen stutter.
   void writeState(Map<String, dynamic> state) {
     final tmp = File('${_state.path}.tmp')
-      ..writeAsStringSync(jsonEncode(state), flush: true);
+      ..writeAsStringSync(jsonEncode(state));
     tmp.renameSync(_state.path);
   }
 
