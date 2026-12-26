@@ -465,6 +465,7 @@ class Engine {
     // One side starts, the other only steps in if that did not work; two
     // requests crossing in the air would cancel each other out.
     p.tries++;
+    if (p.tries == 1 && openChat == pid) now = true; // the user is waiting
     if (!now && id.compareTo(pid) > 0 && p.tries.isOdd) return;
     p.connectingSince = DateTime.now();
     radio.connect(p.ep).catchError((_) => connectFailed(p.ep));
