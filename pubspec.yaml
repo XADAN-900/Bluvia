@@ -15,7 +15,10 @@ dependencies:
   nearby_connections:
     path: packages/nearby_connections
   record: ^7.2.0
-  flutter_pcm_sound: ^3.3.3
+  flutter_pcm_sound: # call audio route is newer than the published version
+    git:
+      url: https://github.com/chipweinberger/flutter_pcm_sound
+      ref: 985fa9ad05a596d1f82d2f8c8e85a0acc74d090e
   permission_handler: ^13.1.1
   file_picker: ^13.3.0
   flutter_foreground_task: ^11.0.3

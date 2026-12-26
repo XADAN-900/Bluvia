@@ -512,7 +512,7 @@ class _SaveButtonState extends State<SaveButton> {
 
   Future<void> _save() async {
     try {
-      if (!await Gal.requestAccess()) return;
+      if (!await Gal.requestPermission()) return;
       widget.m.kind == Kind.video
           ? await Gal.putVideo(widget.m.path)
           : await Gal.putImage(widget.m.path);
