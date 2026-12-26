@@ -1,0 +1,22 @@
+group = 'com.pkmnapps.nearby_connections'
+version = '1.0-SNAPSHOT'
+
+apply plugin: 'com.android.library'
+
+android {
+    namespace = 'com.pkmnapps.nearby_connections'
+    compileSdk = 36
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    defaultConfig {
+        minSdk = 24
+    }
+}
+
+dependencies {
+    api 'com.google.android.gms:play-services-nearby:19.3.0'
+}

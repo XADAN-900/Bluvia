@@ -1,0 +1,232 @@
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:bluvia/core/adpcm.dart';
+import 'package:bluvia/core/engine.dart';
+import 'package:bluvia/core/models.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'sim.dart';
+
+Future<void> settle([int ms = 150]) => Future.delayed(Duration(milliseconds: ms));
+
+void main() {
+  late Directory root;
+  late Air air;
+  late Phone a, b;
+
+  setUp(() async {
+    root = Directory.systemTemp.createTempSync('bluvia');
+    air = Air();
+    a = Phone(air, 'A', 'Ada', Directory('${root.path}/a'));
+    b = Phone(air, 'B', 'Bora', Directory('${root.path}/b'));
+    await a.e.start();
+    await b.e.start();
+  });
+  tearDown(() {
+    a.e.dispose();
+    b.e.dispose();
+    root.deleteSync(recursive: true);
+  });
+
+  test('strangers see each other but do not connect until someone taps', () async {
+    await settle();
+    expect(a.e.people.single.name, 'Bora');
+    expect(b.e.people.single.name, 'Ada');
+    expect(a.e.isConnected(b.e.id), false);
+  });
+
+  test('text goes through, both ways, with ticks', () async {
+    a.e.open(b.e.id, 'Bora');
+    await settle();
+    a.e.sendText(b.e.id, 'Merhaba 👋 שלום');
+    await settle();
+    expect(b.e.messages(a.e.id).single.text, 'Merhaba 👋 שלום');
+    expect(b.e.peers[a.e.id]!.unread, 1);
+    expect(b.alerts.length, 1);
+    expect(a.e.messages(b.e.id).single.tick, Tick.delivered);
+    b.e.open(a.e.id, 'Ada');
+    await settle();
+    expect(a.e.messages(b.e.id).single.tick, Tick.read);
+    expect(b.e.peers[a.e.id]!.unread, 0);
+  });
+
+  test('messages written out of range arrive once, after a restart', () async {
+    a.e.open(b.e.id, 'Bora');
+    await settle();
+    a.e.sendText(b.e.id, 'one');
+    await settle();
+    await b.e.stop();
+    a.e.sendText(b.e.id, 'two');
+    expect(a.e.messages(b.e.id).last.tick, Tick.waiting);
+    await a.reboot();
+    await b.reboot();
+    a.e.open(b.e.id, 'Bora');
+    await settle();
+    expect(b.e.messages(a.e.id).map((m) => m.text), ['one', 'two']);
+    expect(a.e.messages(b.e.id).last.tick, Tick.delivered);
+  });
+
+  test('files arrive intact, also when the link drops half way', () async {
+    final src = File('${root.path}/pic.jpg')
+      ..writeAsBytesSync(List.generate(200000, (i) => i * 7 & 255));
+    a.e.open(b.e.id, 'Bora');
+    await settle();
+    air.cutNextFile = true;
+    a.e.sendFile(b.e.id, src.path, '../../evil/pic.jpg', Kind.photo);
+    a.e.sendFile(b.e.id, src.path, 'second.pdf', Kind.file);
+    a.e.sendText(b.e.id, 'after');
+    await settle(200);
+    a.e.open(b.e.id, 'Bora');
+    await settle(400);
+    final got = b.e.messages(a.e.id);
+    expect(got.length, 3);
+    final files = got.where((m) => m.isFile).toList();
+    expect(files.length, 2);
+    for (final f in files) {
+      expect(File(f.path).readAsBytesSync(), src.readAsBytesSync());
+      expect(File(f.path).parent.path, '${root.path}/b/media');
+    }
+    expect(a.e.messages(b.e.id).every((m) => m.tick == Tick.delivered), true);
+    expect(a.e.progress, isEmpty);
+    expect(b.e.progress, isEmpty);
+  });
+
+  test('a missing file does not block the queue', () async {
+    final src = File('${root.path}/x.bin')..writeAsBytesSync([1, 2, 3]);
+    final gone = File('${root.path}/gone.bin')..writeAsBytesSync([1]);
+    await b.e.stop();
+    a.e.open(b.e.id, 'Bora');
+    a.e.sendFile(b.e.id, gone.path, 'gone.bin', Kind.file);
+    a.e.sendFile(b.e.id, src.path, 'x.bin', Kind.file);
+    gone.deleteSync();
+    await b.e.start();
+    a.e.open(b.e.id, 'Bora');
+    await settle(300);
+    expect(b.e.messages(a.e.id).last.path, isNotEmpty);
+  });
+
+  test('call: ring, talk, hang up, log', () async {
+    a.e.open(b.e.id, 'Bora');
+    await settle();
+    expect(a.e.startCall(b.e.id), true);
+    await settle(50);
+    expect(b.e.call!.state, CallState.incoming);
+    b.e.acceptCall();
+    await settle(50);
+    expect(a.e.call!.state, CallState.active);
+    a.e.sendSpeech(Uint8List.fromList([1, 2, 3]));
+    await settle(50);
+    expect(b.heard, [1, 2, 3]);
+    b.e.endCall();
+    await settle(50);
+    expect(a.e.call, null);
+    expect(a.e.messages(b.e.id).single.kind, Kind.call);
+    expect(b.e.messages(a.e.id).single.missed, false);
+  });
+
+  test('call: cancelled is missed, crossed calls meet, lost link ends it', () async {
+    a.e.open(b.e.id, 'Bora');
+    await settle();
+    a.e.startCall(b.e.id);
+    await settle(50);
+    a.e.endCall();
+    await settle(50);
+    expect(b.e.messages(a.e.id).single.missed, true);
+    a.e.startCall(b.e.id);
+    b.e.startCall(a.e.id);
+    await settle(80);
+    expect(a.e.call!.state, CallState.active);
+    expect(b.e.call!.state, CallState.active);
+    expect(a.e.call!.id, b.e.call!.id);
+    await a.e.stop();
+    await settle(50);
+    expect(a.e.call, null);
+    expect(b.e.call, null);
+  });
+
+  test('a third phone calling meets a busy line', () async {
+    final c = Phone(air, 'C', 'Cem', Directory('${root.path}/c'));
+    await c.e.start();
+    a.e.open(b.e.id, 'Bora');
+    c.e.open(b.e.id, 'Bora');
+    await settle();
+    a.e.startCall(b.e.id);
+    await settle(50);
+    b.e.acceptCall();
+    c.e.startCall(b.e.id);
+    await settle(80);
+    expect(c.e.call, null);
+    expect(b.e.call!.peer, a.e.id);
+    c.e.dispose();
+  });
+
+  test('someone pretending to be a known phone is turned away', () async {
+    a.e.open(b.e.id, 'Bora');
+    await settle();
+    a.e.sendText(b.e.id, 'hi');
+    await settle();
+    final bobsId = b.e.id;
+    await b.e.stop();
+    final dir = Directory('${root.path}/m')..createSync();
+    File('${dir.path}/state.json')
+        .writeAsStringSync('{"id":"$bobsId","name":"Bora","peers":[]}');
+    final m = Phone(air, 'M', 'Bora', dir);
+    await m.e.start();
+    a.e.sendText(bobsId, 'secret');
+    a.e.open(bobsId, 'Bora');
+    await settle(300);
+    expect(a.e.isConnected(bobsId), false);
+    expect(m.e.messages(a.e.id), isEmpty);
+    m.e.dispose();
+  });
+
+  test('garbage from the air is ignored', () async {
+    a.e.open(b.e.id, 'Bora');
+    await settle();
+    final rng = Random(1);
+    for (var i = 0; i < 500; i++) {
+      b.e.received('A', Uint8List.fromList(
+          [0x4a, ...List.generate(20, (_) => rng.nextInt(256))]));
+    }
+    for (final s in ['{}', '[]', '{"t":5}', '{"t":"msg"}', '{"t":"file","p":"x"}',
+        '{"t":"msg","id":"${Engine.newId()}","k":"nope","x":"","s":0}']) {
+      b.e.received('A', Uint8List.fromList([0x4a, ...s.codeUnits]));
+    }
+    expect(b.e.messages(a.e.id), isEmpty);
+    a.e.sendText(b.e.id, 'still here');
+    await settle();
+    expect(b.e.messages(a.e.id).single.text, 'still here');
+  });
+
+  test('speech survives the codec', () {
+    final enc = Adpcm();
+    double noise = 0, power = 0;
+    for (var f = 0; f < 50; f++) {
+      final pcm = Int16List.fromList(List.generate(640, (i) {
+        final t = (f * 640 + i) / 16000;
+        return (6000 * sin(2 * pi * 220 * t) + 3000 * sin(2 * pi * 900 * t)).round();
+      }));
+      final data = enc.encode(pcm);
+      expect(data.length, 323);
+      final back = Adpcm.decode(data);
+      for (var i = 0; i < 640; i++) {
+        noise += pow(pcm[i] - back[i], 2);
+        power += pow(pcm[i], 2);
+      }
+    }
+    expect(10 * log(power / noise) / ln10, greaterThan(20));
+  });
+
+  test('a burst of late speech never builds up a long delay', () {
+    final g = PlayoutGate();
+    expect(g.admit(640, 0), 1280);
+    for (var t = 40; t < 2000; t += 40) {
+      expect(g.admit(640, t), 0);
+    }
+    final kept = List.generate(50, (_) => g.admit(640, 2000)).nonNulls.length;
+    expect(kept, lessThan(9));
+    expect(g.admit(640, 5000), 1280);
+  });
+}

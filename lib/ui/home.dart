@@ -1,0 +1,412 @@
+import 'package:flutter/material.dart';
+
+import '../core/engine.dart';
+import '../core/models.dart';
+import '../l10n/s.dart';
+import '../services/app.dart';
+import 'chat.dart';
+import 'theme.dart';
+
+String clock(BuildContext context, DateTime t) =>
+    MaterialLocalizations.of(context).formatTimeOfDay(
+      TimeOfDay.fromDateTime(t),
+      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
+
+class HomePage extends StatefulWidget {
+  const HomePage(this.app, {super.key});
+  final App app;
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  late int _tab = widget.app.engine.chats.isEmpty ? 1 : 0;
+
+  void _open(String peer, String name) => Navigator.push(
+    context,
+    MaterialPageRoute<void>(builder: (_) => ChatPage(widget.app, peer, name)),
+  );
+
+  Future<void> _rename() async {
+    final input = TextEditingController(text: widget.app.engine.name);
+    final m = MaterialLocalizations.of(context);
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: C.panel,
+        title: Text(S.of(context).yourName),
+        content: TextField(
+          controller: input,
+          autofocus: true,
+          maxLength: 20,
+          decoration: const InputDecoration(counterText: ''),
+          onSubmitted: (v) => Navigator.pop(context, v),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(m.cancelButtonLabel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, input.text),
+            child: Text(m.saveButtonLabel),
+          ),
+        ],
+      ),
+    );
+    if (name != null && name.trim().isNotEmpty) {
+      await widget.app.rename(name.trim());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    return ListenableBuilder(
+      listenable: widget.app,
+      builder: (context, _) {
+        final e = widget.app.engine;
+        final unread = e.chats.fold(0, (n, p) => n + p.unread);
+        return Scaffold(
+          appBar: AppBar(
+            toolbarHeight: 68,
+            titleSpacing: 16,
+            title: Row(
+              children: [
+                Image.asset('assets/logo.png', width: 34),
+                const SizedBox(width: 10),
+                const Text(
+                  'Bluvia',
+                  style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+                ),
+              ],
+            ),
+            actions: [
+              IconButton(
+                tooltip: s.yourName,
+                onPressed: _rename,
+                icon: Avatar(e.id, e.name, size: 38),
+              ),
+              const SizedBox(width: 8),
+            ],
+          ),
+          body: Column(
+            children: [
+              _Trouble(widget.app),
+              Expanded(
+                child: _tab == 0
+                    ? _Chats(e, _open)
+                    : _Nearby(widget.app, _open),
+              ),
+            ],
+          ),
+          bottomNavigationBar: NavigationBar(
+            selectedIndex: _tab,
+            onDestinationSelected: (i) => setState(() => _tab = i),
+            destinations: [
+              NavigationDestination(
+                icon: Badge(
+                  isLabelVisible: unread > 0,
+                  backgroundColor: C.mint,
+                  textColor: C.ink,
+                  label: Text('$unread'),
+                  child: const Pic('chats', color: C.soft),
+                ),
+                selectedIcon: const Pic('chats', color: C.sky),
+                label: s.chats,
+              ),
+              NavigationDestination(
+                icon: const Pic('nearby', color: C.soft),
+                selectedIcon: const Pic('nearby', color: C.sky),
+                label: s.nearby,
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Says what is in the way and offers the one button that fixes it.
+class _Trouble extends StatelessWidget {
+  const _Trouble(this.app);
+  final App app;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final (icon, text, label, act) = switch (app.ready) {
+      Ready.needsPermission => (
+        'shield',
+        s.permissions,
+        s.allow,
+        app.askPermissions,
+      ),
+      Ready.bluetoothOff => ('bluetooth', s.bluetoothOff, s.retry, app.check),
+      Ready.locationOff => ('location', s.locationOff, s.retry, app.check),
+      Ready.failed => ('nearby', s.searchingHint, s.retry, app.check),
+      _ => ('', '', '', app.check),
+    };
+    if (text.isEmpty) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 8, 12),
+      decoration: BoxDecoration(
+        color: C.raised,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        children: [
+          Pic(icon, color: C.mint),
+          const SizedBox(width: 14),
+          Expanded(child: Text(text, style: const TextStyle(height: 1.35))),
+          TextButton(onPressed: act, child: Text(label)),
+        ],
+      ),
+    );
+  }
+}
+
+class _Empty extends StatelessWidget {
+  const _Empty(this.picture, this.title, this.hint);
+  final Widget picture;
+  final String title, hint;
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.all(32),
+      child: Column(
+        children: [
+          picture,
+          const SizedBox(height: 24),
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            hint,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 15, height: 1.4, color: C.soft),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _Chats extends StatelessWidget {
+  const _Chats(this.e, this.open);
+  final Engine e;
+  final void Function(String, String) open;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context), chats = e.chats;
+    if (chats.isEmpty) {
+      return _Empty(
+        const Pic('chats', size: 88, color: C.blue),
+        s.noChats,
+        s.noChatsHint,
+      );
+    }
+    return ListView.builder(
+      itemCount: chats.length,
+      itemBuilder: (context, i) {
+        final p = chats[i], m = p.last!;
+        final today = DateUtils.isSameDay(m.at, DateTime.now());
+        final hot = p.unread > 0;
+        return ListTile(
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 4,
+          ),
+          onTap: () => open(p.id, p.name),
+          leading: Avatar(p.id, p.name, online: e.isConnected(p.id)),
+          title: Text(
+            p.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+          ),
+          subtitle: Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: Row(
+              children: [
+                if (m.mine && m.kind != Kind.call) ...[
+                  TickMark(m.tick),
+                  const SizedBox(width: 4),
+                ],
+                if (m.kind != Kind.text) ...[
+                  Pic(kindIcon(m), size: 16, color: m.missed ? C.red : C.soft),
+                  const SizedBox(width: 5),
+                ],
+                Expanded(
+                  child: Text(
+                    kindText(s, m),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: hot ? C.text : C.soft),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          trailing: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                today
+                    ? clock(context, m.at)
+                    : MaterialLocalizations.of(context)
+                        .formatShortMonthDay(m.at),
+                style: TextStyle(fontSize: 12, color: hot ? C.mint : C.soft),
+              ),
+              const SizedBox(height: 6),
+              Badge(
+                isLabelVisible: hot,
+                backgroundColor: C.mint,
+                textColor: C.ink,
+                label: Text('${p.unread}'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _Nearby extends StatelessWidget {
+  const _Nearby(this.app, this.open);
+  final App app;
+  final void Function(String, String) open;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context), e = app.engine, people = e.people;
+    final on = app.ready == Ready.on;
+    if (people.isEmpty) {
+      return _Empty(
+        Radar(size: 220, active: on),
+        on ? s.searching : s.nearby,
+        s.searchingHint,
+      );
+    }
+    return ListView.builder(
+      itemCount: people.length + 1,
+      itemBuilder: (context, i) {
+        if (i == 0) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Radar(size: 150, active: on),
+            ),
+          );
+        }
+        final p = people[i - 1], linked = e.isConnected(p.id);
+        return ListTile(
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 4,
+          ),
+          onTap: () => open(p.id, p.name),
+          leading: Avatar(p.id, p.name, online: linked),
+          title: Text(
+            p.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+          ),
+          subtitle: Text(
+            linked ? s.connected : s.nearby,
+            style: TextStyle(color: linked ? C.mint : C.soft),
+          ),
+          trailing: const Pic('chats', color: C.sky),
+        );
+      },
+    );
+  }
+}
+
+class Radar extends StatefulWidget {
+  const Radar({super.key, required this.size, required this.active});
+  final double size;
+  final bool active;
+  @override
+  State<Radar> createState() => _RadarState();
+}
+
+class _RadarState extends State<Radar> with SingleTickerProviderStateMixin {
+  late final _spin = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 3),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(Radar old) {
+    super.didUpdateWidget(old);
+    _sync();
+  }
+
+  void _sync() {
+    final go = widget.active && !MediaQuery.disableAnimationsOf(context);
+    if (go && !_spin.isAnimating) _spin.repeat();
+    if (!go) _spin.stop();
+  }
+
+  @override
+  void dispose() {
+    _spin.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RepaintBoundary(
+    child: CustomPaint(
+      painter: _Rings(_spin),
+      child: SizedBox.square(
+        dimension: widget.size,
+        child: Center(
+          child: Image.asset('assets/logo.png', width: widget.size * .3),
+        ),
+      ),
+    ),
+  );
+}
+
+class _Rings extends CustomPainter {
+  _Rings(this.t) : super(repaint: t);
+  final Animation<double> t;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final r = size.width / 2, c = Offset(r, r);
+    for (var i = 0; i < 3; i++) {
+      final f = (t.value + i / 3) % 1;
+      final color = Color.lerp(C.blue, C.mint, f)!;
+      canvas.drawCircle(
+        c,
+        r * (.3 + .7 * f),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2
+          ..color = color.withValues(alpha: (1 - f) * .8),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Rings old) => false;
+}

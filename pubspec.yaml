@@ -1,0 +1,36 @@
+name: bluvia
+description: Chat, call and share files with people nearby over Bluetooth.
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.12.0
+  flutter: ">=3.44.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  nearby_connections:
+    path: packages/nearby_connections
+  record: ^7.2.0
+  flutter_pcm_sound: ^3.3.3
+  permission_handler: ^13.1.1
+  file_picker: ^13.3.0
+  flutter_foreground_task: ^11.0.3
+  flutter_local_notifications: ^23.2.0
+  open_filex: ^5.0.0
+  gal: ^3.0.2
+  path_provider: ^2.1.5
+  crypto: ^3.0.6
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/logo.png
+    - assets/icons/

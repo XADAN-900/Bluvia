@@ -1,0 +1,687 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+
+import 'models.dart';
+import 'store.dart';
+
+enum Transfer { running, done, failed }
+
+/// The wireless link. The app uses Nearby Connections; tests use a fake one.
+abstract class PeerRadio {
+  late Engine events;
+  Future<void> start(String name);
+  Future<void> stop();
+  Future<void> connect(String ep);
+  Future<void> disconnect(String ep);
+
+  /// [droppable] data (speech) is skipped when the link is backed up.
+  Future<void> send(String ep, Uint8List data, {bool droppable = false});
+  Future<int> sendFile(String ep, String path);
+  Future<void> cancel(int payload);
+  Future<bool> saveIncoming(String uri, String dest);
+}
+
+class Person {
+  Person(this.id, this.name, this.ep);
+  final String id;
+  String name, ep;
+  int tries = 0;
+  DateTime? connectingSince;
+}
+
+class _Link {
+  _Link(this.ep);
+  final String ep;
+  final nonce = Engine.newId(), half = Engine.newId();
+  String? peer;
+  int keyState = 0; // what I told the other side: 0 none, 1 tentative, 2 sure
+  bool ready = false;
+  String? sending; // message id of the file on its way
+  int? payload;
+  final attempts = <String, int>{};
+}
+
+class _Incoming {
+  String? ep, uri, msgId;
+  bool done = false;
+}
+
+class Engine {
+  Engine(this.store, this.radio) {
+    radio.events = this;
+    final s = store.readState();
+    id = s?['id'] ?? newId();
+    name = s?['name'] ?? '';
+    for (final p in (s?['peers'] as List? ?? const [])) {
+      final peer = Peer.fromJson(p);
+      peers[peer.id] = peer;
+    }
+    _timer = Timer.periodic(const Duration(seconds: 4), (_) => _tick());
+  }
+
+  final Store store;
+  final PeerRadio radio;
+  late final String id;
+  late String name;
+  late final Timer _timer;
+
+  final peers = <String, Peer>{};
+  final nearby = <String, Person>{};
+  final progress = <String, double>{};
+  final _chats = <String, List<Msg>>{};
+  final _links = <String, _Link>{};
+  final _incoming = <int, _Incoming>{};
+
+  Call? call;
+  Timer? _ringTimer;
+  String? openChat;
+
+  void Function() onChange = () {};
+  void Function(Peer, Msg) onMessage = (_, _) {};
+  void Function(Call?) onCall = (_) {};
+  void Function(Uint8List) onSpeech = (_) {};
+
+  static final _rng = Random.secure();
+  static String newId() => List.generate(
+    16,
+    (_) => _rng.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ).join().substring(0, 24);
+  static final _idShape = RegExp(r'^[0-9a-f]{24}$');
+
+  // ---- what the screens use ----
+
+  List<Peer> get chats =>
+      peers.values.where((p) => p.last != null).toList()
+        ..sort((a, b) => b.last!.at.compareTo(a.last!.at));
+
+  List<Person> get people =>
+      nearby.values.toList()..sort((a, b) => a.name.compareTo(b.name));
+
+  List<Msg> messages(String peer) =>
+      _chats.putIfAbsent(peer, () => store.readChat(peer));
+
+  bool isConnected(String peer) => _linkOf(peer) != null;
+  bool isConnecting(String peer) =>
+      !isConnected(peer) && nearby.containsKey(peer);
+
+  Future<void> start() => radio.start('$id|$name');
+
+  Future<void> stop() async {
+    nearby.clear();
+    for (final l in _links.values.toList()) {
+      linkDown(l.ep);
+    }
+    await radio.stop();
+    onChange();
+  }
+
+  void setName(String value) {
+    name = value;
+    _save();
+    onChange();
+  }
+
+  void open(String peer, String peerName) {
+    peers.putIfAbsent(peer, () => Peer(id: peer, name: peerName));
+    openChat = peer;
+    _markRead(peer);
+    _tryConnect(peer, now: true);
+    onChange();
+  }
+
+  void close(String peer) {
+    if (openChat == peer) openChat = null;
+  }
+
+  void dispose() {
+    _timer.cancel();
+    _ringTimer?.cancel();
+  }
+
+  void sendText(String peer, String text) =>
+      _add(peer, Msg(id: newId(), mine: true, kind: Kind.text,
+          at: DateTime.now(), text: text));
+
+  void sendFile(String peer, String path, String fileName, Kind kind) =>
+      _add(peer, Msg(id: newId(), mine: true, kind: kind, at: DateTime.now(),
+          text: fileName, path: path, size: File(path).lengthSync()));
+
+  // ---- calls ----
+
+  bool startCall(String peer) {
+    if (call != null || !isConnected(peer)) return false;
+    _setCall(Call(peer, newId(), CallState.outgoing, mine: true));
+    _json(_linkOf(peer)!, {'t': 'call', 'a': 'invite', 'id': call!.id});
+    _armRing();
+    return true;
+  }
+
+  void acceptCall() {
+    final c = call, l = c == null ? null : _linkOf(c.peer);
+    if (c == null || l == null || c.state != CallState.incoming) return;
+    _json(l, {'t': 'call', 'a': 'accept', 'id': c.id});
+    _activate(c);
+  }
+
+  void endCall() {
+    final c = call;
+    if (c == null) return;
+    final l = _linkOf(c.peer);
+    if (l != null) _json(l, {'t': 'call', 'a': 'end', 'id': c.id});
+    _finishCall(missed: false);
+  }
+
+  void sendSpeech(Uint8List frame) {
+    final c = call;
+    if (c?.state != CallState.active) return;
+    final l = _linkOf(c!.peer);
+    if (l == null) return;
+    final out = Uint8List(frame.length + 1)
+      ..[0] = 0x41
+      ..setAll(1, frame);
+    radio.send(l.ep, out, droppable: true);
+  }
+
+  void _setCall(Call? c) {
+    call = c;
+    onCall(c);
+    onChange();
+  }
+
+  void _armRing() {
+    _ringTimer?.cancel();
+    _ringTimer = Timer(const Duration(seconds: 40), () {
+      if (call?.state == CallState.outgoing) endCall();
+      if (call?.state == CallState.incoming) _finishCall(missed: true);
+    });
+  }
+
+  void _activate(Call c) {
+    _ringTimer?.cancel();
+    c.state = CallState.active;
+    c.since = DateTime.now();
+    _setCall(c);
+  }
+
+  void _finishCall({required bool missed}) {
+    final c = call;
+    if (c == null) return;
+    _ringTimer?.cancel();
+    final s = c.since;
+    final m = Msg(
+      id: newId(),
+      mine: c.mine,
+      kind: Kind.call,
+      at: DateTime.now(),
+      tick: Tick.read,
+      missed: missed && !c.mine,
+      seconds: s == null ? 0 : DateTime.now().difference(s).inSeconds,
+    );
+    call = null;
+    _add(c.peer, m);
+    if (m.missed) _notify(c.peer, m);
+    _setCall(null);
+  }
+
+  void _onCall(_Link l, String action, String callId) {
+    final peer = l.peer!, c = call;
+    switch (action) {
+      case 'invite':
+        if (c == null) {
+          _setCall(Call(peer, callId, CallState.incoming, mine: false));
+          _armRing();
+        } else if (c.peer == peer && c.state == CallState.outgoing) {
+          // Both dialled at once: settle on one call instead of "busy".
+          if (id.compareTo(peer) > 0) {
+            c.id = callId;
+            _json(l, {'t': 'call', 'a': 'accept', 'id': callId});
+            _activate(c);
+          }
+        } else if (c.id != callId) {
+          _json(l, {'t': 'call', 'a': 'end', 'id': callId});
+          final m = Msg(id: newId(), mine: false, kind: Kind.call,
+              at: DateTime.now(), tick: Tick.read, missed: true);
+          _add(peer, m);
+          _notify(peer, m);
+        }
+      case 'accept':
+        if (c != null && c.id == callId && c.state == CallState.outgoing) {
+          _activate(c);
+        }
+      case 'end':
+        if (c != null && c.id == callId) {
+          _finishCall(missed: c.state == CallState.incoming);
+        }
+    }
+  }
+
+  // ---- finding and connecting ----
+
+  void found(String ep, String advertised) {
+    final cut = advertised.indexOf('|');
+    if (cut < 0) return;
+    final pid = advertised.substring(0, cut);
+    if (!_idShape.hasMatch(pid) || pid == id) return;
+    final n = _cleanName(advertised.substring(cut + 1));
+    final p = nearby.putIfAbsent(pid, () => Person(pid, n, ep))
+      ..ep = ep
+      ..name = n;
+    if (_links.values.any((l) => l.ep == ep)) p.connectingSince = null;
+    _tryConnect(pid);
+    onChange();
+  }
+
+  void lost(String ep) {
+    nearby.removeWhere((_, p) => p.ep == ep);
+    onChange();
+  }
+
+  void _tick() {
+    for (final pid in nearby.keys.toList()) {
+      _tryConnect(pid);
+    }
+    for (final l in _links.values.toList()) {
+      if (l.ready) _pumpFiles(l);
+    }
+  }
+
+  void _tryConnect(String pid, {bool now = false}) {
+    final p = nearby[pid];
+    if (p == null || isConnected(pid) || _links.containsKey(p.ep)) return;
+    if (peers[pid]?.last == null && openChat != pid) return;
+    final since = p.connectingSince;
+    if (since != null && DateTime.now().difference(since).inSeconds < 15) {
+      return;
+    }
+    // One side starts, the other only steps in if that did not work; two
+    // requests crossing in the air would cancel each other out.
+    p.tries++;
+    if (!now && id.compareTo(pid) > 0 && p.tries % 3 != 0) return;
+    p.connectingSince = DateTime.now();
+    radio.connect(p.ep).catchError((_) => connectFailed(p.ep));
+  }
+
+  void connectFailed(String ep) {
+    for (final p in nearby.values) {
+      if (p.ep == ep) p.connectingSince = null;
+    }
+    onChange();
+  }
+
+  _Link? _linkOf(String peer) {
+    for (final l in _links.values) {
+      if (l.peer == peer && l.ready) return l;
+    }
+    return null;
+  }
+
+  void linkUp(String ep) {
+    final l = _links[ep] = _Link(ep);
+    // The key state is only known once the other side says who it is, so the
+    // introduction goes first and the key check follows.
+    _json(l, {'t': 'hello', 'v': 1, 'id': id, 'name': name, 'n': l.nonce,
+        'h': l.half});
+    Timer(const Duration(seconds: 15), () {
+      if (_links[ep] == l && !l.ready) _drop(l);
+    });
+  }
+
+  void linkDown(String ep) {
+    final l = _links.remove(ep);
+    connectFailed(ep);
+    if (l == null) return;
+    if (l.sending != null) progress.remove(l.sending);
+    _incoming.removeWhere((_, f) {
+      if (f.ep != ep || f.done) return false;
+      progress.remove(f.msgId);
+      return true;
+    });
+    if (l.peer != null && call?.peer == l.peer && _linkOf(l.peer!) == null) {
+      _finishCall(missed: call!.state == CallState.incoming);
+    }
+    onChange();
+  }
+
+  void _drop(_Link l) {
+    radio.disconnect(l.ep);
+    linkDown(l.ep);
+  }
+
+  // ---- messages ----
+
+  void _add(String peer, Msg m) {
+    messages(peer).add(m);
+    store.saveMsg(peer, m);
+    peers[peer]!.last = m;
+    _save();
+    final l = _linkOf(peer);
+    if (l != null) _deliver(l, m);
+    onChange();
+  }
+
+  void _save() => store.writeState({
+    'id': id,
+    'name': name,
+    'peers': peers.values.toList(),
+  });
+
+  void _update(String peer, Msg m, {Tick? tick}) {
+    if (tick != null) {
+      if (tick.index <= m.tick.index) return;
+      m.tick = tick;
+    }
+    store.saveMsg(peer, m);
+    if (peers[peer]?.last?.id == m.id) {
+      peers[peer]!.last = m;
+      _save();
+    }
+  }
+
+  void _notify(String peer, Msg m) {
+    final p = peers[peer]!;
+    if (openChat != peer) {
+      p.unread++;
+      _save();
+    }
+    onMessage(p, m);
+  }
+
+  void _deliver(_Link l, Msg m) {
+    if (!m.mine || m.kind == Kind.call || m.tick.index >= 2) return;
+    if (m.isFile) {
+      _pumpFiles(l);
+      return;
+    }
+    _json(l, _wire(m));
+    _update(l.peer!, m, tick: Tick.sent);
+  }
+
+  Map<String, dynamic> _wire(Msg m) => {
+    't': 'msg',
+    'id': m.id,
+    'k': m.kind.name,
+    'x': m.text,
+    's': m.size,
+  };
+
+  /// Sends files one after another, leaving room for messages in between.
+  Future<void> _pumpFiles(_Link l) async {
+    if (l.sending != null || !l.ready) return;
+    final peer = l.peer!;
+    final m = messages(peer).where((m) => m.mine && m.isFile &&
+        m.tick.index < 2 && (l.attempts[m.id] ?? 0) < 3).firstOrNull;
+    if (m == null) return;
+    l.sending = m.id;
+    l.attempts[m.id] = (l.attempts[m.id] ?? 0) + 1;
+    _json(l, _wire(m));
+    try {
+      final payload = await radio.sendFile(l.ep, m.path);
+      l.payload = payload;
+      _json(l, {'t': 'file', 'id': m.id, 'p': payload});
+      progress[m.id] = 0;
+      onChange();
+    } catch (_) {
+      l.attempts[m.id] = 3; // the file is gone; do not block the others
+      l.sending = null;
+      _pumpFiles(l);
+    }
+  }
+
+  void _markRead(String peer) {
+    final p = peers[peer];
+    if (p == null) return;
+    if (p.unread > 0) {
+      p.unread = 0;
+      _save();
+    }
+    final l = _linkOf(peer);
+    final last = messages(peer)
+        .where((m) => !m.mine && m.kind != Kind.call).lastOrNull;
+    if (l != null && last != null) _json(l, {'t': 'read', 'id': last.id});
+  }
+
+  // ---- incoming data ----
+
+  void _json(_Link l, Map<String, dynamic> j) {
+    final body = utf8.encode(jsonEncode(j));
+    radio.send(l.ep, Uint8List(body.length + 1)
+      ..[0] = 0x4a
+      ..setAll(1, body));
+  }
+
+  void received(String ep, Uint8List data) {
+    final l = _links[ep];
+    if (l == null || data.isEmpty) return;
+    if (data[0] == 0x41) {
+      if (l.ready && call?.peer == l.peer && call?.state == CallState.active) {
+        onSpeech(Uint8List.sublistView(data, 1));
+      }
+      return;
+    }
+    if (data[0] != 0x4a) return;
+    try {
+      final j = jsonDecode(utf8.decode(Uint8List.sublistView(data, 1)));
+      if (j is Map<String, dynamic>) _onJson(l, j);
+    } on FormatException {
+      return; // not ours, or damaged
+    } on TypeError {
+      return;
+    } on ArgumentError {
+      return;
+    }
+  }
+
+  void _onJson(_Link l, Map<String, dynamic> j) {
+    final type = j['t'] as String;
+    if (type == 'hello') return _onHello(l, j);
+    if (l.peer == null) return;
+    if (type == 'key') return _onKeyState(l, j);
+    if (type == 'proof') return _onProof(l, j);
+    if (!l.ready) return;
+    final peer = l.peer!;
+    switch (type) {
+      case 'msg':
+        _onMsg(l, j);
+      case 'file':
+        final f = _incoming.putIfAbsent(j['p'] as int, _Incoming.new);
+        f.ep = l.ep;
+        f.msgId = j['id'] as String;
+        progress[f.msgId!] = 0;
+        _finishIncoming(l, j['p'] as int);
+      case 'ack':
+        final m = messages(peer)
+            .where((m) => m.mine && m.id == j['id']).firstOrNull;
+        if (m == null) return;
+        _update(peer, m, tick: Tick.delivered);
+        progress.remove(m.id);
+        if (l.sending == m.id) {
+          final p = l.payload;
+          l.sending = null;
+          l.payload = null;
+          if (p != null) radio.cancel(p);
+          _pumpFiles(l);
+        }
+      case 'read':
+        final all = messages(peer);
+        final upTo = all.indexWhere((m) => m.mine && m.id == j['id']);
+        for (final m in all.take(upTo + 1)) {
+          if (m.mine && m.tick == Tick.delivered) {
+            _update(peer, m, tick: Tick.read);
+          }
+        }
+      case 'call':
+        _onCall(l, j['a'] as String, j['id'] as String);
+    }
+    onChange();
+  }
+
+  void _onMsg(_Link l, Map<String, dynamic> j) {
+    final peer = l.peer!, mid = j['id'] as String;
+    if (!_idShape.hasMatch(mid)) return;
+    final known = messages(peer).where((m) => m.id == mid).firstOrNull;
+    if (known != null) {
+      if (!known.mine && (!known.isFile || known.path.isNotEmpty)) {
+        _json(l, {'t': 'ack', 'id': mid});
+      }
+      return;
+    }
+    final kind = Kind.values.byName(j['k'] as String);
+    if (kind == Kind.call) return;
+    final m = Msg(
+      id: mid,
+      mine: false,
+      kind: kind,
+      at: DateTime.now(),
+      text: kind == Kind.text ? j['x'] as String : safeName(j['x'] as String),
+      size: j['s'] as int,
+    );
+    _add(peer, m);
+    if (!m.isFile) {
+      _json(l, {'t': 'ack', 'id': mid});
+      if (openChat == peer) _markRead(peer);
+    }
+    _notify(peer, m);
+  }
+
+  // ---- making sure it is the same phone as last time ----
+
+  void _onHello(_Link l, Map<String, dynamic> j) {
+    final pid = j['id'] as String;
+    if (l.peer != null || !_idShape.hasMatch(pid) || pid == id) return;
+    final n = _cleanName(j['name'] as String);
+    l.peer = pid;
+    final p = peers.putIfAbsent(pid, () => Peer(id: pid, name: n));
+    l.keyState = p.key.isEmpty ? 0 : (p.keyConfirmed ? 2 : 1);
+    _json(l, {'t': 'key', 's': l.keyState});
+    _peerHello[l.ep] = (n, j['n'] as String, j['h'] as String);
+  }
+
+  final _peerHello = <String, (String, String, String)>{};
+
+  void _onKeyState(_Link l, Map<String, dynamic> j) {
+    final theirs = j['s'] as int, p = peers[l.peer!]!;
+    final (_, nonce, half) = _peerHello[l.ep]!;
+    if (l.keyState == 0 || theirs == 0) {
+      if (l.keyState == 2 || theirs == 2) return _drop(l); // someone else
+      final parts = [l.half, half]..sort();
+      p.key = sha256.convert(utf8.encode(parts.join())).toString();
+      p.keyConfirmed = false;
+      _save();
+    }
+    _json(l, {'t': 'proof', 'p': _proof(p.key, nonce, id)});
+  }
+
+  static String _proof(String key, String nonce, String who) =>
+      Hmac(sha256, utf8.encode(key)).convert(utf8.encode('$nonce$who'))
+          .toString();
+
+  void _onProof(_Link l, Map<String, dynamic> j) {
+    final p = peers[l.peer!]!;
+    if (l.ready || p.key.isEmpty) return;
+    if (j['p'] != _proof(p.key, l.nonce, p.id)) {
+      if (!p.keyConfirmed) p.key = '';
+      _save();
+      return _drop(l);
+    }
+    p.keyConfirmed = true;
+    p.name = _peerHello.remove(l.ep)!.$1;
+    _save();
+    for (final old in _links.values.toList()) {
+      if (old != l && old.peer == p.id) _drop(old);
+    }
+    l.ready = true;
+    nearby[p.id]?..connectingSince = null..tries = 0;
+    for (final m in messages(p.id).toList()) {
+      _deliver(l, m);
+    }
+    if (openChat == p.id || p.unread == 0) _markRead(p.id);
+    onChange();
+  }
+
+  // ---- files ----
+
+  void incomingFile(String ep, int payload, String uri) {
+    _incoming.putIfAbsent(payload, _Incoming.new)
+      ..ep = ep
+      ..uri = uri;
+    final l = _links[ep];
+    if (l != null) _finishIncoming(l, payload);
+  }
+
+  void transfer(String ep, int payload, Transfer state, int done, int total) {
+    final l = _links[ep];
+    if (l == null) return;
+    if (l.payload == payload) {
+      final mid = l.sending!;
+      if (state == Transfer.running) {
+        progress[mid] = total > 0 ? done / total : 0;
+      } else {
+        progress.remove(mid);
+        l.payload = null;
+        l.sending = null;
+        if (state == Transfer.done) {
+          l.attempts[mid] = 3; // now only the "delivered" reply is missing
+          final m = messages(l.peer!).firstWhere((m) => m.id == mid);
+          _update(l.peer!, m, tick: Tick.sent);
+          _pumpFiles(l);
+        }
+      }
+      onChange();
+      return;
+    }
+    final f = _incoming[payload];
+    if (f == null) return;
+    if (state == Transfer.running) {
+      if (f.msgId != null && total > 0) progress[f.msgId!] = done / total;
+    } else if (state == Transfer.done) {
+      f.done = true;
+      _finishIncoming(l, payload);
+    } else {
+      _incoming.remove(payload);
+      progress.remove(f.msgId);
+    }
+    onChange();
+  }
+
+  Future<void> _finishIncoming(_Link l, int payload) async {
+    final f = _incoming[payload];
+    if (f == null || !f.done || f.uri == null || f.msgId == null) return;
+    _incoming.remove(payload);
+    final peer = l.peer!;
+    final m = messages(peer)
+        .where((m) => !m.mine && m.id == f.msgId).firstOrNull;
+    if (m == null || m.path.isNotEmpty) return;
+    final dest = store.mediaPath('${m.id}_${m.text}');
+    final ok = await radio.saveIncoming(f.uri!, dest);
+    progress.remove(m.id);
+    if (ok) {
+      m.path = dest;
+      _update(peer, m);
+      final now = _linkOf(peer);
+      if (now != null) _json(now, {'t': 'ack', 'id': m.id});
+      if (openChat == peer) _markRead(peer);
+    }
+    onChange();
+  }
+
+  /// A name from another phone must never be able to point outside our folder.
+  static String safeName(String raw) {
+    var n = raw.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '_');
+    n = n.replaceFirst(RegExp(r'^\.+'), '').trim();
+    if (n.isEmpty) n = 'file';
+    if (n.length <= 60) return n;
+    final dot = n.lastIndexOf('.');
+    final ext = dot > 0 && n.length - dot <= 10 ? n.substring(dot) : '';
+    return String.fromCharCodes(n.runes.take(40)) + ext;
+  }
+
+  static String _cleanName(String raw) {
+    final n = raw.replaceAll(RegExp(r'[\x00-\x1f]'), ' ').trim();
+    return n.isEmpty ? '?' : String.fromCharCodes(n.runes.take(24));
+  }
+}
