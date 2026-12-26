@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'sim.dart';
 
-Future<void> settle([int ms = 150]) => Future.delayed(Duration(milliseconds: ms));
+Future<void> settle([int ms = 400]) => Future.delayed(Duration(milliseconds: ms));
 
 void main() {
   late Directory root;

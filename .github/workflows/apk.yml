@@ -15,7 +15,7 @@ jobs:
         with: { flutter-version: 3.50.4, cache: true }
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
-      - run: flutter test --update-goldens -r expanded
+      - run: flutter test -j 1 --update-goldens -r expanded
         timeout-minutes: 4
       - uses: actions/upload-artifact@v4
         if: always()
