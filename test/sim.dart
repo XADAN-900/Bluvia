@@ -61,7 +61,7 @@ class FakeRadio extends PeerRadio {
   Future<void> connect(String other) async {
     await Future.delayed(const Duration(milliseconds: 5));
     final r = air.radios.where((r) => r.ep == other).firstOrNull;
-    if (r == null) throw StateError('gone');
+    if (r == null || name == null) throw StateError('gone');
     if (linked.containsKey(other)) return;
     linked[other] = r;
     r.linked[ep] = this;
