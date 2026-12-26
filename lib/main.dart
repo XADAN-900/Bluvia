@@ -55,6 +55,7 @@ class _BluviaAppState extends State<BluviaApp> {
     locale: widget.locale,
     localizationsDelegates: const [
       S.delegate,
+      CupertinoFallback(),
       ...GlobalMaterialLocalizations.delegates,
     ],
     supportedLocales: S.supported,

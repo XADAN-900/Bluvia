@@ -29,7 +29,7 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   final Engine engine;
-  final _bg = Background();
+  Background? _bg; // only on a real phone
   late final audio = CallAudio(engine.sendSpeech);
   Ready ready = Ready.checking;
   bool _visible = true;
@@ -42,7 +42,7 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
     engine.onMessage = (p, m) {
       if (_visible && engine.openChat == p.id) return;
       final s = S.current;
-      _bg.message(p.id, p.name, switch (m.kind) {
+      _bg?.message(p.id, p.name, switch (m.kind) {
         Kind.text => m.text,
         Kind.photo => s.photo,
         Kind.video => s.video,
@@ -51,26 +51,28 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
       });
     };
     engine.onCall = _onCall;
-    await _bg.init((peer) => onOpenChat(peer));
+    final bg = Background();
+    await bg.init((peer) => onOpenChat(peer));
+    _bg = bg;
   }
 
   Future<void> _onCall(Call? c) async {
     if (c?.state == CallState.incoming) {
-      await _bg.ring(c!.peer, engine.peers[c.peer]!.name);
+      await _bg?.ring(c!.peer, engine.peers[c.peer]!.name);
       return;
     }
-    await _bg.stopRing();
+    await _bg?.stopRing();
     final talk = c?.state == CallState.active;
     if (talk == _talking) return;
     _talking = talk;
     try {
       if (talk) {
-        await _bg.keepAlive(inCall: true);
+        await _bg?.keepAlive(inCall: true);
         await audio.start();
         if (!_talking) await audio.stop(); // hung up while starting
       } else {
         await audio.stop();
-        await _bg.keepAlive();
+        await _bg?.keepAlive();
       }
     } catch (e) {
       debugPrint('call audio: $e');
@@ -135,7 +137,7 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
     }
     try {
       await engine.start();
-      await _bg.keepAlive();
+      await _bg?.keepAlive();
       return Ready.on;
     } catch (e) {
       debugPrint('radio: $e');
@@ -145,7 +147,7 @@ class App extends ChangeNotifier with WidgetsBindingObserver {
 
   void openChat(String peer, String name) {
     engine.open(peer, name);
-    _bg.clear(peer);
+    _bg?.clear(peer);
   }
 
   Future<void> rename(String name) async {

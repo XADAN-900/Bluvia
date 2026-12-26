@@ -1,5 +1,6 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/widgets.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'strings.dart';
 
@@ -82,4 +83,17 @@ class _Delegate extends LocalizationsDelegate<S> {
       SynchronousFuture(S.current = S.forLocale(locale));
   @override
   bool shouldReload(_Delegate old) => false;
+}
+
+/// Flutter lacks iOS-style texts for a few languages (Pashto among them).
+class CupertinoFallback extends LocalizationsDelegate<CupertinoLocalizations> {
+  const CupertinoFallback();
+  @override
+  bool isSupported(Locale locale) =>
+      !GlobalCupertinoLocalizations.delegate.isSupported(locale);
+  @override
+  Future<CupertinoLocalizations> load(Locale locale) =>
+      DefaultCupertinoLocalizations.load(locale);
+  @override
+  bool shouldReload(CupertinoFallback old) => false;
 }
